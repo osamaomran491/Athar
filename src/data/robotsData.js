@@ -1,11 +1,14 @@
 // robotsData.js — single robot + museum floor plan (taken from the_Ground.pdf, viewBox 1345×896)
 export const ROBOT = { id: 1, name: "RoboGuide 01" };
 
-// Robots shown on Robot Live Control. Only RoboGuide 01 is connected (live / ESP32);
-// RoboGuide 02 is not built yet, so it is always Offline.
+// Robots shown on Robot Live Control + Dashboard. Each robot has its OWN ESP32 / WebSocket.
+// A robot is Offline (no battery %) until its ESP32 connects. `wsUrl: null` = no ESP32 assigned yet,
+// so it stays Offline and no connection is attempted.
+//   RoboGuide 01 → VITE_ESP32_WS_URL    (default ws://192.168.4.1/ws)
+//   RoboGuide 02 → VITE_ESP32_2_WS_URL  (put its address in .env when it is built)
 export const ROBOTS = [
-  { id: 1, name: "RoboGuide 01", offline: false },
-  { id: 2, name: "RoboGuide 02", offline: true },
+  { id: 1, name: "RoboGuide 01", wsUrl: import.meta.env.VITE_ESP32_WS_URL || "ws://192.168.4.1/ws" },
+  { id: 2, name: "RoboGuide 02", wsUrl: import.meta.env.VITE_ESP32_2_WS_URL || null },
 ];
 
 export const liveStatusLabels = {

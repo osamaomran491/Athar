@@ -3,13 +3,14 @@
 // Supports localStorage persistence so user actions (Accept, Reject, Edit, Cancel & Refund)
 // survive page refresh and dynamically sync with the Dashboard!
 import { getToken } from "./authService";
-import { PAYMENT_METHODS } from "../utils/bookingFormat";
 
 const API_URL = import.meta.env.VITE_API_URL;
-const LIST_PATH = "/api/bookings";
-const DETAILS_PATH = (id) => `/api/bookings/${encodeURIComponent(id)}`;
-const UPDATE_PATH = (id) => `/api/bookings/${encodeURIComponent(id)}`;
-export const USE_MOCK_FALLBACK = true;
+// Admin endpoint: returns ALL bookings (the old /api/bookings only returns the logged-in admin's own bookings).
+// NOTE: keep the trailing slash — the backend expects /api/admin/bookings/
+const BOOKINGS_BASE = "/api/admin/bookings/";
+const LIST_PATH = BOOKINGS_BASE;
+const DETAILS_PATH = (id) => `${BOOKINGS_BASE}${encodeURIComponent(id)}/`;
+const UPDATE_PATH = (id) => `${BOOKINGS_BASE}${encodeURIComponent(id)}/`;
 
 const BOOKINGS_STORAGE_KEY = "Athar_booking_overrides";
 
@@ -85,18 +86,19 @@ function normalizePaymentMethod(raw) {
 }
 
 export function normalizeBooking(raw = {}, index = 0) {
-  // Use index + 1 if id is missing or formatted
+  // Use the real id coming from the API; fall back to position only if the API sent none.
   const rawId = pick(raw, ["id", "_id", "bookingId", "booking_id"]);
-  const assignedId = index !== undefined ? index + 1 : Number(rawId) || 1;
+  const id = rawId ?? index + 1;
 
   const tickets = Number(pick(raw, ["tickets", "ticketCount", "ticket_count"])) || 1;
-  const totalPrice = Number(pick(raw, ["totalPrice", "total_price", "price", "amount"])) || 150 * tickets;
+  const totalPrice = Number(pick(raw, ["totalPrice", "total_price", "price", "amount"])) || 0;
 
   return {
-    id: assignedId,
-    visitor: pick(raw, ["visitor", "visitorName", "visitor_name", "user.name", "userName", "name", "customerName"]) || "Visitor",
-    email: pick(raw, ["email", "visitorEmail", "visitor_email", "user.email"]) || "visitor@example.com",
-    phone: pick(raw, ["phone", "visitorPhone", "visitor_phone", "user.phone"]) || "+20 100 000 0000",
+    id,
+    visitor: pick(raw, ["visitor", "visitorName", "visitor_name", "user.name", "userName", "name", "customerName"]) || "—",
+    email: pick(raw, ["email", "visitorEmail", "visitor_email", "user.email"]) || "",
+    phone: pick(raw, ["phone", "visitorPhone", "visitor_phone", "user.phone"]) || "",
+    nationality: pick(raw, ["nationality", "visitorNationality", "visitor_nationality", "user.nationality", "country"]) || "",
     date: pick(raw, ["dateTime", "date_time", "visitDate", "visit_date", "date", "bookingDate", "createdAt"]),
     type: normalizeType(pick(raw, ["type", "bookingType", "booking_type", "category"])),
     status: normalizeStatus(pick(raw, ["status", "bookingStatus", "booking_status"])),
@@ -104,7 +106,7 @@ export function normalizeBooking(raw = {}, index = 0) {
     totalPrice,
     paymentStatus: pick(raw, ["paymentStatus", "payment_status"]) || "paid",
     paymentMethod: normalizePaymentMethod(pick(raw, ["paymentMethod", "payment_method", "payment.method", "paymentType", "payment_type"])),
-    museum: pick(raw, ["museum", "museumName", "museum_name"]) || "Egyptian Museum",
+    museum: pick(raw, ["museum", "museumName", "museum_name"]) || "",
     raw,
   };
 }
@@ -114,61 +116,12 @@ const toList = (data) => {
   return Array.isArray(list) ? list : [];
 };
 
-/* ---------- Demo Mock Data ---------- */
-const NAMES = ["Sarah Ahmed", "Omar Hassan", "Mona Khaled", "Youssef Ali", "Laila Mahmoud", "Karim Adel"];
-function buildMock() {
-  const first = [
-    [1, "Oct 16 2026 10:00", "museum", "confirmed"],
-    [2, "Oct 14 2026 11:00", "robot_tour", "confirmed"],
-    [3, "Oct 15 2026 13:00", "museum", "pending"],
-    [4, "Oct 17 2026 09:00", "robot_tour", "confirmed"],
-    [5, "Oct 17 2026 00:00", "museum", "cancelled"],
-    [6, "Oct 18 2026 11:00", "robot_tour", "confirmed"],
-  ];
-  const statuses = ["confirmed", "pending", "cancelled", "confirmed"];
-  const rows = first.map(([id, d, type, status]) => ({
-    id,
-    visitor: "Sarah Ahmed",
-    dateTime: new Date(d).toISOString(),
-    type,
-    status
-  }));
-
-  for (let i = 0; i < 24; i++) {
-    rows.push({
-      id: 7 + i,
-      visitor: NAMES[i % NAMES.length],
-      dateTime: new Date(2026, 9, 19 + (i % 10), 9 + (i % 8), 0).toISOString(),
-      type: i % 2 ? "robot_tour" : "museum",
-      status: statuses[i % statuses.length],
-    });
-  }
-
-  return rows.map((r, i) => {
-    const tickets = 1 + (i % 4);
-    const totalPrice = (r.type === "robot_tour" ? 250 : 150) * tickets;
-    return {
-      ...r,
-      email: `${r.visitor.split(" ")[0].toLowerCase()}${i + 1}@example.com`,
-      phone: `+20 10${String(12340000 + i * 3719).slice(0, 8)}`,
-      tickets,
-      totalPrice,
-      paymentStatus: r.status === "cancelled" ? "refunded" : r.status === "pending" ? "unpaid" : "paid",
-      paymentMethod: PAYMENT_METHODS[i % PAYMENT_METHODS.length].value,
-      museum: "Egyptian Museum",
-      createdAt: new Date(2026, 9, 1 + (i % 12), 14, 30).toISOString(),
-    };
-  });
-}
-
 /* ---------- Apply Local Overrides ---------- */
 function applyOverrides(list) {
   const overrides = getStoredOverrides();
-  return list.map((item, index) => {
-    // Sequential ID starting from 1
-    const id = index + 1;
-    const base = { ...item, id };
-    const ov = overrides[String(id)];
+  return list.map((item) => {
+    const base = item;
+    const ov = overrides[String(item.id)];
     if (!ov) return base;
     return {
       ...base,
@@ -180,18 +133,10 @@ function applyOverrides(list) {
 
 /* ---------- Public Booking API ---------- */
 export async function fetchBookings() {
-  try {
-    const rawList = toList(await request(LIST_PATH));
-    if (rawList.length > 0) {
-      const normalized = rawList.map((item, idx) => normalizeBooking(item, idx));
-      return { list: applyOverrides(normalized), demo: false };
-    }
-    throw new Error("Empty list");
-  } catch (err) {
-    if (!USE_MOCK_FALLBACK && err.message !== "Empty list") throw err;
-    const normalized = buildMock().map((item, idx) => normalizeBooking(item, idx));
-    return { list: applyOverrides(normalized), demo: true };
-  }
+  // Data comes only from the API. An empty list is valid (table shows "No bookings found").
+  const rawList = toList(await request(LIST_PATH));
+  const normalized = rawList.map((item, idx) => normalizeBooking(item, idx));
+  return { list: applyOverrides(normalized), demo: false };
 }
 
 export async function fetchBookingById(id, { demo = false, fallback } = {}) {
@@ -199,15 +144,15 @@ export async function fetchBookingById(id, { demo = false, fallback } = {}) {
   const ov = overrides[String(id)];
 
   if (demo || fallback) {
-    return ov ? { ...fallback, ...ov, id: Number(id) } : { ...fallback, id: Number(id) };
+    return ov ? { ...fallback, ...ov, id } : { ...fallback, id };
   }
 
   try {
     const data = await request(DETAILS_PATH(id));
     const booking = normalizeBooking(data.booking || data.data || data);
-    return ov ? { ...booking, ...ov, id: Number(id) } : { ...booking, id: Number(id) };
+    return ov ? { ...booking, ...ov, id } : { ...booking, id };
   } catch {
-    return ov ? { ...fallback, ...ov, id: Number(id) } : { ...fallback, id: Number(id) };
+    return ov ? { ...fallback, ...ov, id } : { ...fallback, id };
   }
 }
 

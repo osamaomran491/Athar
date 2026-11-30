@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from "react-router-dom";
 import DashboardLayout from "../components/layout/DashboardLayout";
 import StatCard from "../components/dashboard/StatCard";
 import RobotStatusCard from "../components/dashboard/RobotStatusCard";
+import BookingsChart from "../components/dashboard/BookingsChart";
 import { robots, stats as defaultStats } from "../data/dashboardData";
 import { getSession, logout } from "../services/authService";
 import { fetchBookings, calculateDashboardStats } from "../services/bookingService";
@@ -19,10 +20,12 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const session = getSession();
   const [statsData, setStatsData] = useState(defaultStats);
+  const [bookings, setBookings] = useState([]);
 
   const loadStats = useCallback(() => {
     fetchBookings()
       .then(({ list }) => {
+        setBookings(list);
         const computed = calculateDashboardStats(list);
         setStatsData(computed);
       })
@@ -71,11 +74,14 @@ export default function Dashboard() {
         ))}
       </section>
 
-      <RobotStatusCard
-        robots={robots}
-        className="reveal"
-        style={{ "--i": 4 }}
-      />
+      <div className="dash__row">
+        <BookingsChart bookings={bookings} className="reveal" style={{ "--i": 4 }} />
+        <RobotStatusCard
+          robots={robots}
+          className="reveal"
+          style={{ "--i": 5 }}
+        />
+      </div>
     </DashboardLayout>
   );
 }

@@ -46,6 +46,7 @@ const TABS = [
 const COLUMNS = [
   { key: "id", label: "ID" },
   { key: "visitor", label: "Visitor" },
+  { key: "nationality", label: "Nationality" },
   { key: "date", label: "Date & Time" },
   { key: "type", label: "Type" },
   { key: "paymentMethod", label: "Payment" },
@@ -116,6 +117,7 @@ function DetailsModal({
     totalPrice: 150,
     phone: "",
     email: "",
+    nationality: "",
   });
   const [saving, setSaving] = useState(false);
   const [actionMsg, setActionMsg] = useState("");
@@ -132,6 +134,7 @@ function DetailsModal({
         totalPrice: booking.totalPrice || 150,
         phone: booking.phone || "",
         email: booking.email || "",
+        nationality: booking.nationality || "",
       });
     }
   }, [booking]);
@@ -190,6 +193,7 @@ function DetailsModal({
         totalPrice: Number(editForm.totalPrice) || 0,
         phone: editForm.phone.trim(),
         email: editForm.email.trim(),
+        nationality: editForm.nationality.trim(),
       };
       await updateBookingFields(booking.id, payload, { demo });
       const updated = { ...booking, ...payload };
@@ -277,6 +281,7 @@ function DetailsModal({
 
             <div className="bk-modal__summary">
               <div><span>Visitor</span><b>{booking.visitor}</b></div>
+              <div><span>Nationality</span><b>{booking.nationality || "—"}</b></div>
               <div><span>Date &amp; Time</span><b>{formatFullDate(booking.date)}</b></div>
               <div><span>Type</span><b>{booking.type}</b></div>
               <div><span>Tickets</span><b>{booking.tickets} ticket(s)</b></div>
@@ -289,6 +294,7 @@ function DetailsModal({
             <dl className="bk-modal__grid">
               <div key="phone"><dt>Phone Number</dt><dd>{booking.phone || "—"}</dd></div>
               <div key="email"><dt>Email Address</dt><dd>{booking.email || "—"}</dd></div>
+              <div key="nationality"><dt>Nationality</dt><dd>{booking.nationality || "—"}</dd></div>
               {fields.map(([label, value]) => (
                 <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
               ))}
@@ -309,6 +315,15 @@ function DetailsModal({
                   required
                   value={editForm.visitor}
                   onChange={(e) => setEditForm({ ...editForm, visitor: e.target.value })}
+                />
+              </label>
+
+              <label className="bk-field">
+                <span>Nationality</span>
+                <input
+                  type="text"
+                  value={editForm.nationality}
+                  onChange={(e) => setEditForm({ ...editForm, nationality: e.target.value })}
                 />
               </label>
 
@@ -691,21 +706,21 @@ export default function Bookings() {
               <tbody>
                 {state === "loading" && (
                   <tr>
-                    <td colSpan={7} className="bk-empty">
+                    <td colSpan={COLUMNS.length + 1} className="bk-empty">
                       Loading bookings…
                     </td>
                   </tr>
                 )}
                 {state === "error" && (
                   <tr>
-                    <td colSpan={7} className="bk-empty bk-empty--err">
+                    <td colSpan={COLUMNS.length + 1} className="bk-empty bk-empty--err">
                       Couldn't load bookings. Please try again.
                     </td>
                   </tr>
                 )}
                 {state === "ready" && visible.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="bk-empty">
+                    <td colSpan={COLUMNS.length + 1} className="bk-empty">
                       {countActiveFilters(filters) ? "No bookings match the selected filters." : "No bookings found."}
                     </td>
                   </tr>
@@ -715,6 +730,7 @@ export default function Bookings() {
                     <tr key={b.id}>
                       <td>{formatId(b.id)}</td>
                       <td>{b.visitor}</td>
+                      <td>{b.nationality || "—"}</td>
                       <td>{formatDateTime(b.date)}</td>
                       <td>{b.type}</td>
                       <td>{PAYMENT_LABELS[b.paymentMethod] || "—"}</td>

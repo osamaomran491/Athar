@@ -1,18 +1,21 @@
 // src/pages/RobotDetails.jsx — Route: /robots/:id
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import DashboardPage from "../components/dashboard/DashboardPage";
-import { ROBOT } from "../data/robotsData";
+import { ROBOTS } from "../data/robotsData";
 import useRobotSim from "../hooks/useRobotSim";
 
 export default function RobotDetails() {
   const navigate = useNavigate();
-  const robotSim = useRobotSim();
-  
+  const { id } = useParams();
+  const robot = ROBOTS.find((r) => String(r.id) === String(id)) || ROBOTS[0];
+  const robotSim = useRobotSim(robot.id);
+
   const telemetry = robotSim.telemetry || { voltage: 0, current: 0, power: 0, charging: false };
   const connected = robotSim.connected || false;
+  const val = (n, d) => (connected ? Number(n || 0).toFixed(d) : "--");
 
   return (
-    <DashboardPage title={ROBOT.name}>
+    <DashboardPage title={robot.name}>
       <div className="rlc" style={{ padding: "0" }}>
         
         {/* زر رجوع لصفحة التحكم */}
@@ -32,30 +35,30 @@ export default function RobotDetails() {
 
           <div className="rlc-telemetry__grid">
             <div className="rlc-telemetry__item">
-              <span className="rlc-telemetry__value">{Number(telemetry.voltage || 0).toFixed(2)}</span>
+              <span className="rlc-telemetry__value">{val(telemetry.voltage, 2)}</span>
               <span className="rlc-telemetry__unit">VOLT</span>
             </div>
 
             <div className="rlc-telemetry__item">
-              <span className="rlc-telemetry__value">{Number(telemetry.current || 0).toFixed(2)}</span>
+              <span className="rlc-telemetry__value">{val(telemetry.current, 2)}</span>
               <span className="rlc-telemetry__unit">AMP</span>
             </div>
 
             <div className="rlc-telemetry__item">
-              <span className="rlc-telemetry__value">{Number(telemetry.power || 0).toFixed(1)}</span>
+              <span className="rlc-telemetry__value">{val(telemetry.power, 1)}</span>
               <span className="rlc-telemetry__unit">WATT</span>
             </div>
 
             <div className="rlc-telemetry__item" style={{ background: "transparent", border: "none" }}>
               <span className={`rlc-telemetry__badge ${telemetry.charging ? "rlc-telemetry__badge--charging" : ""}`}>
-                {telemetry.charging ? "⚡ Charging" : "🔋 Discharging"}
+                {!connected ? "Offline" : telemetry.charging ? "⚡ Charging" : "🔋 Discharging"}
               </span>
             </div>
           </div>
 
           {!connected && (
             <p className="rlc-telemetry__hint" style={{ marginTop: "14px" }}>
-              ⚠️ ESP32 offline — showing simulated data
+              ⚠️ ESP32 offline — waiting for connection
             </p>
           )}
         </section>

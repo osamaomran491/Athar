@@ -30,7 +30,7 @@ export default function useLowBatteryWarning() {
   const wasLowRef = useRef(false);
 
   const isCharging = status === "charging" || Boolean(telemetry?.charging);
-  const isLow = isAuthorizedAdmin && battery <= LOW_BATTERY_THRESHOLD && !isCharging;
+  const isLow = isAuthorizedAdmin && battery != null && battery <= LOW_BATTERY_THRESHOLD && !isCharging;
 
   // فك قفل الصوت في المتصفح مع أول تفاعل للمستخدم
   useEffect(() => {

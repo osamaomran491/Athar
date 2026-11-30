@@ -21,14 +21,14 @@ export async function exportBookingsPdf(rows, { title = "Booking Management", fi
 
   autoTable(doc, {
     startY: 94,
-    head: [["ID", "Visitor", "Date & Time", "Type", "Payment", "Status"]],
-    body: rows.map((r) => [formatId(r.id), r.visitor, formatDateTime(r.date), r.type, PAYMENT_LABELS[r.paymentMethod] || "-", STATUS_LABELS[r.status]]),
+    head: [["ID", "Visitor", "Nationality", "Date & Time", "Type", "Payment", "Status"]],
+    body: rows.map((r) => [formatId(r.id), r.visitor, r.nationality || "-", formatDateTime(r.date), r.type, PAYMENT_LABELS[r.paymentMethod] || "-", STATUS_LABELS[r.status]]),
     styles: { font: "helvetica", fontSize: 10, cellPadding: 6, textColor: [52, 53, 58] },
     headStyles: { fillColor: GOLD, textColor: 255, fontStyle: "bold" },
     alternateRowStyles: { fillColor: [250, 246, 238] },
     margin: { left: 40, right: 40 },
     didParseCell: (d) => {
-      if (d.section === "body" && d.column.index === 5) {
+      if (d.section === "body" && d.column.index === 6) {
         const s = String(d.cell.raw).toLowerCase();
         d.cell.styles.fontStyle = "bold";
         d.cell.styles.textColor = s === "confirmed" ? [28, 122, 82] : s === "pending" ? [183, 121, 31] : [211, 47, 47];

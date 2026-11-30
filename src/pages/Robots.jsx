@@ -5,21 +5,69 @@ import DashboardLayout from "../components/layout/DashboardLayout";
 import RobotMap from "../components/robots/RobotMap";
 import { StatusCheckIcon, BatteryBoltIcon, PauseCircleIcon, BoltCircleIcon, PlayCircleIcon } from "../components/robots/RobotIcons";
 import { ROBOTS, liveStatusLabels } from "../data/robotsData";
-import useRobotSim from "../hooks/useRobotSim";
+import useRobotSim, { useRobotState } from "../hooks/useRobotSim";
 import { getSession, logout } from "../services/authService";
 
 function batteryLevel(p) { return p >= 60 ? "high" : p >= 20 ? "mid" : "low"; }
+
+// One card per robot — each reads its OWN state (battery / status / ESP32 connection)
+function RobotCard({ robot: r, selected, onSelect, onOpen, index }) {
+  const { status, battery, connected } = useRobotState(r.id);
+  const offline = !connected;
+  const st = offline ? "offline" : status;
+  const pct = battery ?? 0;
+  const showPct = !offline && battery != null;
+  const isCritical = showPct && pct <= 15 && st !== "charging";
+  return (
+    <article
+      className={`rlc-card rlc-card--${st} ${selected ? "rlc-card--selected" : ""} ${isCritical ? "rlc-card--critical" : ""} reveal`}
+      style={{ "--i": 1 + index * 0.2 }}
+      role="button" tabIndex={0} aria-pressed={selected}
+      onClick={onSelect}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(); } }}
+    >
+      <div className="rlc-card__body">
+        <div className="rlc-card__top">
+          <h2 className="rlc-card__name" style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
+            {r.name}
+            <span
+              className={`rlc-esp-dot ${connected ? "rlc-esp-dot--on" : "rlc-esp-dot--off"}`}
+              title={connected ? "ESP32 Connected" : "ESP32 Offline"}
+            />
+          </h2>
+        </div>
+
+        <button type="button" className="rlc-card__status" disabled={offline} onClick={(e) => { e.stopPropagation(); onOpen(); }}>
+          <StatusCheckIcon className="rlc-card__status-icon" />
+          <span>{liveStatusLabels[st]}</span>
+          {!offline && (
+            <svg className="rlc-card__chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polyline points="4,2 16,10 4,18" />
+            </svg>
+          )}
+        </button>
+
+        <div className={`rlc-card__battery rlc-card__battery--${showPct ? batteryLevel(pct) : "off"}`}>
+          <BatteryBoltIcon className="rlc-card__battery-icon" />
+          <div className="rlc-card__bar">
+            <div className="rlc-card__fill" style={{ width: `${showPct ? pct : 0}%` }} />
+          </div>
+          <span className="rlc-card__pct">{showPct ? `${pct}%` : "--"}</span>
+        </div>
+      </div>
+    </article>
+  );
+}
 
 export default function Robots() {
   const navigate = useNavigate();
   const session = getSession();
 
-  const robotSim = useRobotSim();
-  const { status, battery, markerRef, pause, play, charge } = robotSim;
-  const connected = robotSim.connected || false;
   const [selectedId, setSelectedId] = useState(ROBOTS[0].id);
   const selected = ROBOTS.find((r) => r.id === selectedId) || ROBOTS[0];
-  const selOffline = selected.offline;
+  // live state + controls + map marker of the SELECTED robot only
+  const { status, markerRef, pause, play, charge, connected } = useRobotSim(selected.id);
+  const selOffline = !connected;
 
   if (!session) return <Navigate to="/login" replace />;
 
@@ -38,8 +86,6 @@ export default function Robots() {
 
   return (
     <DashboardLayout userName={session.name || "Admin"} userPicture={session.picture} onLogout={handleLogout}>
-      
-
       <div className="rlc">
         <header className="rlc__head reveal" style={{ "--i": 0 }}>
           <h1 className="rlc__title">Robot Live Control</h1>
@@ -47,55 +93,16 @@ export default function Robots() {
         </header>
 
         <div className="rlc__grid">
-          {ROBOTS.map((r, idx) => {
-            const st = r.offline ? "offline" : status;
-            const pct = r.offline ? 0 : battery;
-            const online = !r.offline && connected;
-            const isCritical = !r.offline && pct <= 15 && st !== "charging";
-            return (
-              <article
-                key={r.id}
-                className={`rlc-card rlc-card--${st} ${r.id === selected.id ? "rlc-card--selected" : ""} ${isCritical ? "rlc-card--critical" : ""} reveal`}
-                style={{ "--i": 1 + idx * 0.2 }}
-                role="button" tabIndex={0} aria-pressed={r.id === selected.id}
-                onClick={() => setSelectedId(r.id)}
-                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedId(r.id); } }}
-              >
-                <div className="rlc-card__body">
-                  <div className="rlc-card__top">
-                    <h2
-                      className="rlc-card__name"
-                      style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}
-                    >
-                      {r.name}
-                      <span
-                        className={`rlc-esp-dot ${online ? "rlc-esp-dot--on" : "rlc-esp-dot--off"}`}
-                        title={online ? "ESP32 Connected" : "ESP32 Offline"}
-                      />
-                    </h2>
-                  </div>
-
-                  <button type="button" className="rlc-card__status" disabled={r.offline} onClick={(e) => { e.stopPropagation(); navigate(`/robots/${r.id}`); }}>
-                    <StatusCheckIcon className="rlc-card__status-icon" />
-                    <span>{liveStatusLabels[st]}</span>
-                    {!r.offline && (
-                      <svg className="rlc-card__chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <polyline points="4,2 16,10 4,18" />
-                      </svg>
-                    )}
-                  </button>
-
-                  <div className={`rlc-card__battery rlc-card__battery--${r.offline ? "off" : batteryLevel(pct)}`}>
-                    <BatteryBoltIcon className="rlc-card__battery-icon" />
-                    <div className="rlc-card__bar">
-                      <div className="rlc-card__fill" style={{ width: `${pct}%` }} />
-                    </div>
-                    <span className="rlc-card__pct">{r.offline ? "--" : `${pct}%`}</span>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+          {ROBOTS.map((r, idx) => (
+            <RobotCard
+              key={r.id}
+              robot={r}
+              index={idx}
+              selected={r.id === selected.id}
+              onSelect={() => setSelectedId(r.id)}
+              onOpen={() => navigate(`/robots/${r.id}`)}
+            />
+          ))}
 
           <section className="rlc-live rlc-panel reveal" style={{ "--i": 2 }}>
             <h2 className="rlc-panel__title rlc-live__title">

@@ -1,35 +1,31 @@
-// robotStore.js — Real ESP32 WebSocket connection + simulation fallback.
-// Replaces the old simulation-only store. Connects to ESP32 via WebSocket
-// for REAL telemetry (battery, status, charging) and sends commands (pause/play/charge).
-// Falls back to the old simulation when ESP32 is not reachable.
+// robotStore.js — one independent store PER ROBOT, each with its own ESP32 WebSocket.
 //
-// ⚡ Drop-in replacement: same API as before — nothing else needs to change.
-import { ROUTE, STOPS, STOP_SECONDS } from "./robotsData";
-// ─── ESP32 Configuration ───────────────────────────────────────────
-const ESP32_IP   = "192.168.4.1";
-const WS_URL     = `ws://${ESP32_IP}/ws`;
-const RECONNECT  = 2000;   // ms before retrying connection
-// ─── Simulation fallback (used when ESP32 is offline) ──────────────
-const KEY = "athar.robot.v3";
-const SPEED = 70;
-const RETURN_SPEED = 130;
-const TURN_SECONDS = 2;   // short pause at the end of the track
-// OPEN track: dock (s = 0, left) -> end of the track (s = LENGTH, right)
+// • A robot is "offline" (status = offline, battery = null → shown as "--") until its ESP32 connects.
+// • Once connected, battery %, status, telemetry and the map position come from that robot's ESP32.
+// • Robots never affect each other: each one has its own connection, state and map marker.
+//
+// Messages an ESP32 sends (JSON, every field is optional):
+//   {
+//     "percent":  87,            // battery %
+//     "charging": false,         // true while on the dock
+//     "status":   "MOVING",      // MOVING | STOPPED | STALL | RETURNING | CHARGING
+//     "voltage":  7.92, "current": 0.84, "power": 6.6,
+//     "progress": 0.42           // position along the track: 0 = charging dock … 1 = end of track
+//     // or, instead of progress, a direct map position:  "x": 560, "y": 485
+//   }
+//
+// Commands the dashboard sends to an ESP32:
+//   { "action": "STOP" } · { "action": "FORWARD" } · { "action": "CHARGE" }
+import { ROUTE, ROBOTS } from "./robotsData";
+
+const RECONNECT = 2000; // ms before retrying a lost connection
+
+// ─── Track geometry (turns "progress" into an x/y point) ────────────
 const pts = ROUTE;
 const cum = [0];
 for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
 export const LENGTH = cum[cum.length - 1];
-const DOCK_S = 0;
-const STOP_S = STOPS.map((st) => {
-  let best = 0, bd = Infinity;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i], l = cum[i] - cum[i - 1];
-    const t = Math.max(0, Math.min(1, ((st.x - a.x) * (b.x - a.x) + (st.y - a.y) * (b.y - a.y)) / (l * l)));
-    const d = Math.hypot(a.x + (b.x - a.x) * t - st.x, a.y + (b.y - a.y) * t - st.y);
-    if (d < bd) { bd = d; best = cum[i - 1] + l * t; }
-  }
-  return best;
-});
+
 export function pointAt(s) {
   const d = Math.max(0, Math.min(LENGTH, s));
   let i = 1;
@@ -38,204 +34,196 @@ export function pointAt(s) {
   const a = pts[i - 1], b = pts[i];
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 }
-function load() {
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY));
-    if (v && typeof v.s === "number") return { dir: 1, ...v };
-  } catch { /* ignore */ }
-  return { status: "tour", s: 0, dir: 1, battery: 68 };
-}
-// ─── Shared state ──────────────────────────────────────────────────
-const sim = load();
-let wait = 0;
-let snapshot = { status: sim.status, battery: Math.round(sim.battery) };
-// ─── NEW: Extra telemetry from ESP32 ───────────────────────────────
-let espTelemetry = {
-  voltage:  0,
-  current:  0,
-  power:    0,
-  charging: false,
-  connected: false,    // true when WebSocket is open
+
+const STATUS_MAP = {
+  MOVING: "tour",
+  FORWARD: "tour",
+  TOUR: "tour",
+  STOPPED: "paused",
+  STALL: "paused",
+  PAUSED: "paused",
+  RETURNING: "returning",
+  CHARGING: "charging",
 };
-let telemetrySnapshot = { ...espTelemetry };
-const listeners = new Set();
-const frameListeners = new Set();
-const telemetryListeners = new Set();   // NEW: for voltage/current/power subscribers
-let started = false;
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(sim)); } catch { /* ignore */ } };
-const publish = () => {
-  const battery = Math.round(sim.battery);
-  if (snapshot.status !== sim.status || snapshot.battery !== battery) {
-    snapshot = { status: sim.status, battery };
-    listeners.forEach((l) => l());
+
+const EMPTY_TELEMETRY = { voltage: 0, current: 0, power: 0, charging: false, connected: false };
+
+function createRobotStore({ wsUrl }) {
+  // live values (only meaningful while connected)
+  const robot = { status: "paused", battery: null, toCharge: false };
+  let telemetry = { ...EMPTY_TELEMETRY };
+  let telemetrySnapshot = { ...telemetry };
+  let snapshot = { status: "offline", battery: null };
+
+  let current = pointAt(0);
+  let target = pointAt(0);
+
+  const listeners = new Set();
+  const frameListeners = new Set();
+  const telemetryListeners = new Set();
+  let started = false;
+  let autoChargeSent = false;
+  let ws = null;
+  let reconnectTimer = null;
+
+  const publish = () => {
+    const online = telemetry.connected;
+    const status = online ? robot.status : "offline";
+    const battery = online && robot.battery != null ? Math.round(robot.battery) : null;
+    if (snapshot.status !== status || snapshot.battery !== battery) {
+      snapshot = { status, battery };
+      listeners.forEach((l) => l());
+    }
+  };
+  const publishTelemetry = () => {
+    if (JSON.stringify(telemetry) !== JSON.stringify(telemetrySnapshot)) {
+      telemetrySnapshot = { ...telemetry };
+      telemetryListeners.forEach((l) => l());
+    }
+  };
+
+  function sendToESP(cmd) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(cmd));
+      return true;
+    }
+    return false;
   }
-};
-const publishTelemetry = () => {
-  const next = { ...espTelemetry };
-  if (JSON.stringify(next) !== JSON.stringify(telemetrySnapshot)) {
-    telemetrySnapshot = next;
-    telemetryListeners.forEach((l) => l());
-  }
-};
-const setStatus = (st) => { sim.status = st; publish(); save(); };
-// ─── WebSocket connection to ESP32 ─────────────────────────────────
-let ws = null;
-let reconnectTimer = null;
-let useESP = false;   // switches to true once we receive real data
-function connectESP() {
-  if (typeof window === "undefined") return;
-  try {
-    ws = new WebSocket(WS_URL);
-  } catch {
-    scheduleReconnect();
-    return;
-  }
-    ws.onopen = () => {
-    console.log("✅ Connected to ATHAR ESP32");
-    espTelemetry.connected = true;
-    useESP = true;
+
+  function handleMessage(data) {
+    if (data.percent != null) robot.battery = Number(data.percent);
+    if (data.charging != null) telemetry.charging = !!data.charging;
+    if (data.voltage != null) telemetry.voltage = Number(data.voltage);
+    if (data.current != null) telemetry.current = Number(data.current);
+    if (data.power != null) telemetry.power = Number(data.power);
+
+    if (data.charging) {
+      robot.toCharge = false;
+      robot.status = "charging";
+    } else if (data.status) {
+      robot.status = STATUS_MAP[String(data.status).toUpperCase()] || robot.status;
+    } else if (data.charging === false && robot.status === "charging") {
+      robot.status = "paused";
+    }
+
+    if (data.progress != null && Number.isFinite(Number(data.progress))) {
+      target = pointAt(Math.max(0, Math.min(1, Number(data.progress))) * LENGTH);
+    } else if (data.x != null && data.y != null && Number.isFinite(Number(data.x)) && Number.isFinite(Number(data.y))) {
+      target = { x: Number(data.x), y: Number(data.y) };
+    }
+
+    // auto-send CHARGE once the real battery drops to <= 10%
+    if (data.percent != null) {
+      if (data.percent <= 10 && !data.charging && robot.status === "tour" && !autoChargeSent) {
+        autoChargeSent = true;
+        robot.toCharge = true;
+        sendToESP({ action: "CHARGE" });
+      } else if (data.percent > 10 || data.charging) {
+        autoChargeSent = false;
+      }
+    }
+
+    publish();
     publishTelemetry();
-  };
-  ws.onclose = () => {
-    console.log("❌ ESP32 disconnected. Retrying in 2s…");
-    espTelemetry.connected = false;
+  }
+
+  function goOffline() {
+    telemetry = { ...EMPTY_TELEMETRY };
+    robot.status = "paused";
+    robot.battery = null;
+    robot.toCharge = false;
+    autoChargeSent = false;
+    current = target = pointAt(0);
+    publish();
     publishTelemetry();
-    scheduleReconnect();
-  };
-  ws.onerror = () => {
-    ws?.close();
-  };
-  ws.onmessage = (event) => {
+  }
+
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, RECONNECT);
+  }
+
+  function connect() {
     try {
-      const data = JSON.parse(event.data);
-      // Update battery & status from real robot
-      if (data.percent  != null) sim.battery = data.percent;
-      if (data.charging != null) espTelemetry.charging = data.charging;
-      if (data.voltage  != null) espTelemetry.voltage  = data.voltage;
-      if (data.current  != null) espTelemetry.current  = data.current;
-      if (data.power    != null) espTelemetry.power    = data.power;
-      // Map ESP32 status strings to our internal status keys
-      if (data.status) {
-        const map = {
-          "MOVING":  "tour",
-          "STOPPED": "paused",
-          "STALL":   "paused",
-        };
-             const mapped = map[data.status] || sim.status;
-        // If charging flag is on, override to charging
-        if (data.charging) {
-          sim.toCharge = false;
-          sim.status = "charging";
-        } else {
-          sim.status = mapped;
-        }
-      }
-       // Auto-send CHARGE command to real ESP32 once battery drops to <= 10%
-      if (data.percent != null) {
-        if (data.percent <= 10 && !data.charging && sim.status === "tour" && !espAutoChargeSent) {
-          espAutoChargeSent = true;
-          sim.toCharge = true;
-          sendToESP({ action: "CHARGE" });
-        } else if (data.percent > 10 || data.charging) {
-          espAutoChargeSent = false;
-        }
-      }
+      ws = new WebSocket(wsUrl);
+    } catch {
+      scheduleReconnect();
+      return;
+    }
+    ws.onopen = () => {
+      telemetry.connected = true;
       publish();
       publishTelemetry();
-      save();
-    } catch (e) {
-      console.warn("Bad JSON from ESP32:", e);
-    }
-  };
-}
-function scheduleReconnect() {
-  clearTimeout(reconnectTimer);
-  reconnectTimer = setTimeout(connectESP, RECONNECT);
-}
-function sendToESP(cmd) {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(cmd));
-    console.log("📤 Sent to ESP32:", cmd);
-    return true;
-  }
-  return false;
-}
-// ─── Simulation engine (runs only when ESP32 is offline) ───────────
-function start() {
-  if (started || typeof window === "undefined") return;
-  started = true;
-  // Try connecting to ESP32 first
-  connectESP();
-  let last = performance.now();
-  let espAutoChargeSent = false;
-  const frame = (now) => {
-    const dt = Math.min((now - last) / 1000, 0.1);
-    last = now;
-    // Only run simulation movement when ESP32 is NOT connected
-    if (!useESP || !espTelemetry.connected) {
-      if (sim.status === "tour") {
-        if (wait > 0) wait -= dt;
-        else {
-          const prev = sim.s;
-          let next = prev + sim.dir * SPEED * dt;
-          // stop next to each showcase only on the way OUT (left -> right); on the way back they are skipped
-          const hit = sim.dir > 0 ? STOP_S.find((st) => prev < st - 0.01 && next >= st) : undefined;
-          if (hit !== undefined) { next = hit; wait = STOP_SECONDS; }
-          // end of the track (right) -> turn around and come back; dock (left) -> go again
-          if (next >= LENGTH) { next = LENGTH; sim.dir = -1; wait = Math.max(wait, TURN_SECONDS); }
-          else if (next <= 0) { next = 0; sim.dir = 1; wait = Math.max(wait, TURN_SECONDS); }
-          sim.s = next;
-        }
-      } else if (sim.status === "returning") {
-        sim.s -= RETURN_SPEED * dt;   // always back along the same track to the dock
-        if (sim.s <= 0) { sim.s = DOCK_S; sim.dir = 1; sim.toCharge = false; setStatus("charging"); }
+    };
+    ws.onclose = () => {
+      goOffline();
+      scheduleReconnect();
+    };
+    ws.onerror = () => ws?.close();
+    ws.onmessage = (event) => {
+      try {
+        handleMessage(JSON.parse(event.data));
+      } catch (e) {
+        console.warn("Bad message from ESP32:", e);
       }
-    }
-    frameListeners.forEach((f) => f(pointAt(sim.s)));
+    };
+  }
+
+  function start() {
+    if (started || typeof window === "undefined") return;
+    started = true;
+    if (!wsUrl) return; // no ESP32 assigned to this robot yet → stays Offline
+    connect();
+
+    let last = performance.now();
+    const frame = (now) => {
+      const dt = Math.min((now - last) / 1000, 0.1);
+      last = now;
+      const k = Math.min(1, dt * 6);
+      const dx = target.x - current.x;
+      const dy = target.y - current.y;
+      if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+        current = { x: current.x + dx * k, y: current.y + dy * k };
+      }
+      frameListeners.forEach((f) => f(current));
+      requestAnimationFrame(frame);
+    };
     requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
-    // Battery drain simulation (only when ESP32 is offline)
-   setInterval(() => {
-    if (!useESP || !espTelemetry.connected) {
-      if (sim.status === "tour") sim.battery = Math.max(0, sim.battery - 0.3);
-      else if (sim.status === "returning") sim.battery = Math.max(0, sim.battery - 0.2);
-      else if (sim.status === "charging") sim.battery = Math.min(100, sim.battery + 0.35);
-      if (sim.status === "tour" && sim.battery <= 10) { sim.toCharge = true; setStatus("returning"); }
-    }
-    publish(); save();
-  }, 1500);
-  window.addEventListener("beforeunload", save);
-}
-// ─── Public API (same as before + new telemetry) ───────────────────
-export const robotStore = {
-  subscribe(l) { start(); listeners.add(l); return () => listeners.delete(l); },
-  getSnapshot: () => snapshot,
-  onFrame(f) { start(); frameListeners.add(f); f(pointAt(sim.s)); return () => frameListeners.delete(f); },
-  // NEW: subscribe to ESP32 telemetry (voltage, current, power, charging, connected)
-  subscribeTelemetry(l) { start(); telemetryListeners.add(l); return () => telemetryListeners.delete(l); },
-  getTelemetrySnapshot: () => telemetrySnapshot,
-  // Commands — send to ESP32 if connected, otherwise do local simulation
-  // "Send to Charging" has priority: if it was pressed and the robot was paused before reaching the dock,
-  // Play continues to the dock (it does NOT go back to the tour).
-  pause() {
-    if (!sendToESP({ action: "STOP" })) {
-      if (sim.status === "tour" || sim.status === "returning") setStatus("paused");
-    }
-  },
+  }
+
+  return {
+    subscribe(l) { start(); listeners.add(l); return () => listeners.delete(l); },
+    getSnapshot: () => snapshot,
+    onFrame(f) { start(); frameListeners.add(f); f(current); return () => frameListeners.delete(f); },
+    subscribeTelemetry(l) { start(); telemetryListeners.add(l); return () => telemetryListeners.delete(l); },
+    getTelemetrySnapshot: () => telemetrySnapshot,
+
+    // Commands only reach the ESP32 while it is connected.
+    // "Send to Charging" has priority: if it was pressed and the robot was paused before reaching
+    // the dock, Play continues to the dock (it does NOT go back to the tour).
+    pause() { sendToESP({ action: "STOP" }); },
     play() {
-    const goCharge = sim.toCharge && sim.status !== "charging";
-    if (!sendToESP({ action: goCharge ? "CHARGE" : "FORWARD" })) {
-      if (sim.status === "paused" && goCharge) { setStatus("returning"); }
-      else if (sim.status === "paused" || sim.status === "charging") { wait = 0; sim.toCharge = false; if (sim.status === "charging") { sim.s = DOCK_S; sim.dir = 1; } setStatus("tour"); }
-    }
-  },
-  charge() {
-    if (sim.status === "tour" || sim.status === "paused") sim.toCharge = true;
-    if (!sendToESP({ action: "CHARGE" })) {
-      if (sim.status === "tour" || sim.status === "paused") setStatus("returning");
-    }
-  },
-  // NEW: Check if ESP32 is connected
-  get isESPConnected() { return espTelemetry.connected; },
-};
+      const goCharge = robot.toCharge && robot.status !== "charging";
+      sendToESP({ action: goCharge ? "CHARGE" : "FORWARD" });
+    },
+    charge() {
+      if (robot.status === "tour" || robot.status === "paused") robot.toCharge = true;
+      sendToESP({ action: "CHARGE" });
+    },
+    get isESPConnected() { return telemetry.connected; },
+  };
+}
+
+// ─── One store per robot (created on first use) ────────────────────
+const stores = new Map();
+export function getRobotStore(id) {
+  const key = Number(id);
+  if (!stores.has(key)) {
+    const cfg = ROBOTS.find((r) => r.id === key);
+    stores.set(key, createRobotStore({ wsUrl: cfg?.wsUrl || null }));
+  }
+  return stores.get(key);
+}
+
+// RoboGuide 01 — kept under the old name so existing code (low-battery warning …) keeps working
+export const robotStore = getRobotStore(1);

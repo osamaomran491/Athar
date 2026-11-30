@@ -106,7 +106,7 @@ export default function LowBatteryWarning() {
   const [alarmActive, setAlarmActive] = useState(alertState.alarmActive);
 
   const isCharging = status === "charging" || Boolean(telemetry?.charging);
-  const isLow = isAuthorizedAdmin && battery <= LOW_BATTERY_THRESHOLD && !isCharging;
+  const isLow = isAuthorizedAdmin && battery != null && battery <= LOW_BATTERY_THRESHOLD && !isCharging;
 
   useEffect(() => {
     initWarningAudio();

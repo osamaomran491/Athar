@@ -10,7 +10,7 @@ import "../../styles/robotStatusCard.css";
 
 export default function RobotStatusCard() {
   const { status, battery } = useSyncExternalStore(robotStore.subscribe, robotStore.getSnapshot);
-  const level = battery >= 60 ? "high" : battery >= 20 ? "mid" : "low";
+  const level = battery == null ? "low" : battery >= 60 ? "high" : battery >= 20 ? "mid" : "low";
 
   return (
     <section className="rsc">
@@ -24,8 +24,8 @@ export default function RobotStatusCard() {
           </span>
         </div>
         <span className={`rsc__battery rsc__battery--${level}`}>
-          <span className="rsc__bar"><span style={{ width: `${battery}%` }} /></span>
-          {battery}%
+          <span className="rsc__bar"><span style={{ width: `${battery ?? 0}%` }} /></span>
+          {battery == null ? "--" : `${battery}%`}
         </span>
         <svg className="rsc__chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <polyline points="6,2 14,10 6,18" />

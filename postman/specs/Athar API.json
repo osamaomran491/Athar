@@ -1,0 +1,1299 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Athar API",
+    "version": "1.0.0",
+    "description": "API for the Athar museum app.\n\n**Every request** must send the header `ngrok-skip-browser-warning: true` (while the server runs through ngrok).\n\nEndpoints marked with a lock need `Authorization: Bearer <token>` — get the token from `POST /api/auth/login` (valid 30 days).\n\nAll prices are in EGP. Dates are `YYYY-MM-DD`, times are `HH:MM` (24h)."
+  },
+  "servers": [
+    {
+      "url": "https://dodge-bouncy-dominion.ngrok-free.dev"
+    }
+  ],
+  "tags": [
+    { "name": "Auth" },
+    { "name": "Home & Museums" },
+    { "name": "Booking" },
+    { "name": "Notifications" },
+    {
+      "name": "Forgot password",
+      "description": "4-digit code sent by email. Flow: send-otp → verify-otp (gets resetToken) → reset-password."
+    },
+    {
+      "name": "Tickets",
+      "description": "The QR ticket is emailed automatically after every booking. This endpoint resends it."
+    },
+    {
+      "name": "Moderators",
+      "description": "Dashboard only. Owner account required."
+    },
+    {
+      "name": "Dashboard",
+      "description": "Owner, or a moderator with the matching page permission. A moderator tied to one museum only sees that museum."
+    },
+    {
+      "name": "Robot",
+      "description": "Used by the robot only (header `x-robot-key`), not by the app."
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
+      "robotKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-robot-key"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "message": { "type": "string" },
+          "field": {
+            "type": "string",
+            "description": "Which input the error is about (when relevant)"
+          }
+        }
+      },
+      "Moderator": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "example": 21 },
+          "name": { "type": "string", "example": "Ahmed Ali" },
+          "email": { "type": "string", "example": "ahmed@example.com" },
+          "role": { "type": "string", "example": "moderator" },
+          "active": { "type": "boolean", "example": true },
+          "permissions": {
+            "type": "array",
+            "items": { "type": "string" },
+            "example": ["dashboard", "bookings"]
+          },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "lastLogin": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "example": 1 },
+          "name": { "type": "string", "example": "Menna" },
+          "email": { "type": "string", "example": "menna@example.com" },
+          "role": {
+            "type": "string",
+            "enum": ["owner", "moderator", "user"],
+            "description": "user = normal app/web account. owner/moderator = dashboard"
+          },
+          "active": { "type": "boolean", "example": true },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["dashboard", "museums", "artifacts", "robots", "bookings", "setting"]
+            },
+            "example": [],
+            "description": "Dashboard pages this account can open (owner: all, user: [])"
+          },
+          "avatarUrl": { "type": "string", "nullable": true }
+        }
+      },
+      "MuseumCard": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "example": 1 },
+          "name": { "type": "string", "example": "The Grand Egyptian Museum" },
+          "city": { "type": "string", "example": "Giza" },
+          "category": { "type": "string", "example": "Pharaonic" },
+          "image": {
+            "type": "string",
+            "example": "https://dodge-bouncy-dominion.ngrok-free.dev/uploads/museums/gem-1.jpg"
+          },
+          "startingPrice": { "type": "number", "example": 100 },
+          "currency": { "type": "string", "example": "EGP" }
+        }
+      },
+      "Museum": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "example": 1 },
+          "name": { "type": "string", "example": "The Grand Egyptian Museum" },
+          "description": { "type": "string" },
+          "address": { "type": "string" },
+          "city": { "type": "string", "example": "Giza" },
+          "category": { "type": "string", "example": "Pharaonic" },
+          "latitude": { "type": "number", "example": 29.9946 },
+          "longitude": { "type": "number", "example": 31.1193 },
+          "openingHours": { "type": "string", "example": "09:00 - 18:00" },
+          "isFeatured": { "type": "boolean" },
+          "startingPrice": { "type": "number", "example": 100 },
+          "currency": { "type": "string", "example": "EGP" },
+          "images": {
+            "type": "array",
+            "items": { "type": "string" },
+            "example": [
+              "https://dodge-bouncy-dominion.ngrok-free.dev/uploads/museums/gem-1.jpg",
+              "https://dodge-bouncy-dominion.ngrok-free.dev/uploads/museums/gem-2.jpg"
+            ]
+          }
+        }
+      },
+      "TicketType": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string", "example": "Robot Tour - Egyptian Student" },
+          "price": { "type": "number", "example": 150 },
+          "tourType": {
+            "type": "string",
+            "enum": ["regular", "self_guided", "robot"]
+          },
+          "nationality": {
+            "type": "string",
+            "enum": ["egyptian", "foreigner"]
+          },
+          "isStudent": { "type": "boolean" }
+        }
+      },
+      "TimeSlot": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "string",
+            "example": "09:00",
+            "description": "Send this value as `time` when booking"
+          },
+          "label": {
+            "type": "string",
+            "example": "09:00 AM",
+            "description": "Show this in the app"
+          },
+          "endTime": { "type": "string", "example": "10:00" },
+          "remaining": {
+            "type": "integer",
+            "nullable": true,
+            "example": 5,
+            "description": "Places left (robot only). null = unlimited"
+          },
+          "extraPrice": { "type": "number", "example": 0 },
+          "available": {
+            "type": "boolean",
+            "description": "false = full or time already passed (disable it)"
+          }
+        }
+      },
+      "Booking": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "example": 1 },
+          "tourType": {
+            "type": "string",
+            "enum": ["regular", "self_guided", "robot"]
+          },
+          "nationality": {
+            "type": "string",
+            "enum": ["egyptian", "foreigner"]
+          },
+          "isStudent": { "type": "boolean" },
+          "status": {
+            "type": "string",
+            "enum": ["upcoming", "completed", "cancelled"]
+          },
+          "museum": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "integer" },
+              "name": { "type": "string" },
+              "city": { "type": "string" },
+              "address": { "type": "string" },
+              "image": { "type": "string" }
+            }
+          },
+          "visitDate": { "type": "string", "example": "2026-12-01" },
+          "startTime": { "type": "string", "example": "09:00" },
+          "endTime": { "type": "string", "example": "10:00" },
+          "ticketType": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "integer" },
+              "name": { "type": "string" },
+              "price": { "type": "number" }
+            }
+          },
+          "numPeople": { "type": "integer", "example": 1 },
+          "tourLanguage": { "type": "string", "nullable": true, "example": "en" },
+          "robot": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": { "type": "integer" },
+              "name": { "type": "string", "example": "Athar Robot 01" }
+            }
+          },
+          "totalPrice": { "type": "number", "example": 150 },
+          "currency": { "type": "string", "example": "EGP" },
+          "qrCode": {
+            "type": "string",
+            "example": "ATH-3E43D187A91C4B2F8D0E6A7B1C9D2E3F",
+            "description": "Draw it as a QR image (qr_flutter)"
+          },
+          "qrStatus": {
+            "type": "string",
+            "enum": ["unused", "used", "expired"]
+          },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "cancelledAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "Notification": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "title": { "type": "string", "example": "Booking confirmed" },
+          "body": { "type": "string" },
+          "isRead": { "type": "boolean" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Create an account",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "email", "password"],
+                "properties": {
+                  "name": { "type": "string", "example": "Menna" },
+                  "email": { "type": "string", "example": "menna@example.com" },
+                  "password": { "type": "string", "minLength": 8, "example": "12345678" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "example": { "message": "User registered successfully" }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing fields / short password",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "message": "Password must be at least 8 characters" }
+              }
+            }
+          },
+          "409": {
+            "description": "Email already used",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "message": "Email already registered" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Log in and get the token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password"],
+                "properties": {
+                  "email": { "type": "string", "example": "menna@example.com" },
+                  "password": { "type": "string", "example": "12345678" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in. Save `token` and send it as `Authorization: Bearer <token>`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": { "type": "string", "example": "Login successful" },
+                    "user": { "$ref": "#/components/schemas/User" },
+                    "token": {
+                      "type": "string",
+                      "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong email or password",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "message": "Invalid email or password" }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled by the owner",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "message": "This account has been disabled" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/profile": {
+      "get": {
+        "tags": ["Auth"],
+        "summary": "Check the token",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Token is valid" },
+          "401": {
+            "description": "No token",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "message": "Access token required" }
+              }
+            }
+          },
+          "403": {
+            "description": "Expired token",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "message": "Invalid or expired token" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/send-otp": {
+      "post": {
+        "tags": ["Forgot password"],
+        "summary": "Email a 4-digit code (valid 5 minutes, new code every 30 s)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email"],
+                "properties": {
+                  "email": { "type": "string", "example": "user@mail.com" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Code sent",
+            "content": {
+              "application/json": {
+                "example": { "message": "OTP sent", "expiresInMinutes": 5, "resendAfterSeconds": 30 }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid email, or a Google account",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "message": "This account uses Google. Please use \"Login with Google\"" }
+              }
+            }
+          },
+          "404": {
+            "description": "No account with this email",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "message": "No account found with this email" }
+              }
+            }
+          },
+          "429": {
+            "description": "Asked again before 30 s",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "message": "Please wait before requesting another code" }
+              }
+            }
+          },
+          "502": {
+            "description": "Email could not be sent",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "message": "Could not send the email, please try again" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/verify-otp": {
+      "post": {
+        "tags": ["Forgot password"],
+        "summary": "Check the code → returns resetToken (valid 10 minutes, one use)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "code"],
+                "properties": {
+                  "email": { "type": "string", "example": "user@mail.com" },
+                  "code": { "type": "string", "example": "4821" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Correct",
+            "content": {
+              "application/json": {
+                "example": {
+                  "verified": true,
+                  "resetToken": "9f2c... (64 hex characters)",
+                  "expiresInMinutes": 10
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Wrong or expired code"
+          },
+          "429": {
+            "description": "3 wrong attempts: the code is cancelled, ask for a new one"
+          }
+        }
+      }
+    },
+    "/api/auth/reset-password": {
+      "post": {
+        "tags": ["Forgot password"],
+        "summary": "Set the new password (8–16 chars, a capital letter and a symbol)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "resetToken", "password"],
+                "properties": {
+                  "email": { "type": "string", "example": "user@mail.com" },
+                  "resetToken": { "type": "string" },
+                  "password": { "type": "string", "example": "NewPass1!" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "example": { "message": "Password updated" }
+              }
+            }
+          },
+          "400": {
+            "description": "Weak password or token expired / already used"
+          }
+        }
+      }
+    },
+    "/api/tickets/send-qr": {
+      "post": {
+        "tags": ["Tickets"],
+        "summary": "Email the booking QR ticket again to the logged-in user",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["bookingId"],
+                "properties": {
+                  "bookingId": { "type": "integer", "example": 12 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sent",
+            "content": {
+              "application/json": {
+                "example": { "message": "QR sent", "email": "user@mail.com" }
+              }
+            }
+          },
+          "400": {
+            "description": "Cancelled booking"
+          },
+          "404": {
+            "description": "Not your booking / not found"
+          },
+          "429": {
+            "description": "More than 5 emails in 10 minutes"
+          },
+          "502": {
+            "description": "Email could not be sent"
+          }
+        }
+      }
+    },
+    "/api/moderators": {
+      "get": {
+        "tags": ["Moderators"],
+        "summary": "List moderators (owner only)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Array of moderators (never includes passwords)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/Moderator" }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner"
+          }
+        }
+      },
+      "post": {
+        "tags": ["Moderators"],
+        "summary": "Add a moderator (owner only)",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "email", "password"],
+                "properties": {
+                  "name": { "type": "string", "example": "Ahmed Ali" },
+                  "email": { "type": "string", "example": "ahmed@example.com" },
+                  "password": {
+                    "type": "string",
+                    "example": "StrongPassword1!",
+                    "description": "8+ characters"
+                  },
+                  "permissions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["dashboard", "museums", "artifacts", "robots", "bookings", "setting"]
+                    },
+                    "example": ["dashboard", "bookings"],
+                    "description": "Default: [\"dashboard\"]"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "moderator": { "$ref": "#/components/schemas/Moderator" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Missing / invalid data or unknown permission" },
+          "409": { "description": "Email already used" }
+        }
+      }
+    },
+    "/api/moderators/{id}": {
+      "patch": {
+        "tags": ["Moderators"],
+        "summary": "Edit / change permissions / disable or enable (owner only). Send only what changes; empty password keeps the old one",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "email": { "type": "string" },
+                  "password": { "type": "string" },
+                  "active": {
+                    "type": "boolean",
+                    "description": "false = blocked immediately (login and every request)"
+                  },
+                  "permissions": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  }
+                }
+              },
+              "example": {
+                "active": false,
+                "permissions": ["dashboard", "robots", "bookings"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "moderator": { "$ref": "#/components/schemas/Moderator" }
+                  }
+                }
+              }
+            }
+          },
+          "404": { "description": "Not a moderator" },
+          "409": { "description": "Email already used" }
+        }
+      },
+      "delete": {
+        "tags": ["Moderators"],
+        "summary": "Remove a moderator (owner only). Their access stops immediately",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "example": { "ok": true }
+              }
+            }
+          },
+          "404": { "description": "Not a moderator" }
+        }
+      }
+    },
+    "/api/admin/stats": {
+      "get": {
+        "tags": ["Dashboard"],
+        "summary": "Numbers for the Dashboard page (page permission: dashboard)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "museumId",
+            "in": "query",
+            "schema": { "type": "integer" },
+            "description": "Optional: one museum only (owner)"
+          }
+        ],
+        "responses": {
+          "200": { "description": "OK" },
+          "403": { "description": "No dashboard permission" }
+        }
+      }
+    },
+    "/api/admin/bookings": {
+      "get": {
+        "tags": ["Dashboard"],
+        "summary": "ALL visitors' bookings with filters + paging (page permission: bookings)",
+        "security": [{ "bearerAuth": [] }],
+        "description": "Not the same as GET /api/bookings (that one is the logged-in user's own bookings, for the app). A moderator tied to one museum only sees that museum.",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["upcoming", "completed", "cancelled"] } },
+          { "name": "tourType", "in": "query", "schema": { "type": "string", "enum": ["regular", "self_guided", "robot"] } },
+          { "name": "museumId", "in": "query", "schema": { "type": "integer" } },
+          { "name": "date", "in": "query", "schema": { "type": "string", "example": "2026-11-27" }, "description": "Visit date (exact)" },
+          { "name": "from", "in": "query", "schema": { "type": "string" }, "description": "Visit date from (YYYY-MM-DD)" },
+          { "name": "to", "in": "query", "schema": { "type": "string" }, "description": "Visit date to (YYYY-MM-DD)" },
+          { "name": "search", "in": "query", "schema": { "type": "string" }, "description": "Visitor name, email, QR code or booking id" },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 20, "maximum": 100 } }
+        ],
+        "responses": {
+          "200": { "description": "OK" },
+          "400": { "description": "Bad filter value" },
+          "403": { "description": "No bookings permission" }
+        }
+      }
+    },
+    "/api/admin/bookings/{id}": {
+      "get": {
+        "tags": ["Dashboard"],
+        "summary": "One booking with visitor info and robot tours (page permission: bookings)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "OK" },
+          "404": { "description": "Not found" }
+        }
+      }
+    },
+    "/api/admin/bookings/{id}/cancel": {
+      "patch": {
+        "tags": ["Dashboard"],
+        "summary": "Cancel a visitor's booking (page permission: bookings). The visitor gets a notification",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": { "type": "string", "example": "Robot maintenance" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Cancelled" },
+          "400": { "description": "Already cancelled / used" },
+          "404": { "description": "Not found" }
+        }
+      }
+    },
+    "/api/admin/robots": {
+      "get": {
+        "tags": ["Dashboard"],
+        "summary": "All robots with live status (page permission: robots)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "museumId", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "OK" }
+        }
+      }
+    },
+    "/api/admin/robots/{id}": {
+      "get": {
+        "tags": ["Dashboard"],
+        "summary": "One robot: status + last 20 tours + last 50 tracking points (page permission: robots)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "OK" },
+          "404": { "description": "Not found" }
+        }
+      }
+    },
+    "/api/home": {
+      "get": {
+        "tags": ["Home & Museums"],
+        "summary": "Everything the Home screen needs",
+        "description": "Token is optional. With a token it also returns the user, their next booking and unread notifications.",
+        "security": [{}, { "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "isLoggedIn": { "type": "boolean" },
+                    "user": { "allOf": [{ "$ref": "#/components/schemas/User" }], "nullable": true },
+                    "upcomingBooking": { "allOf": [{ "$ref": "#/components/schemas/Booking" }], "nullable": true },
+                    "upcomingBookingsCount": { "type": "integer" },
+                    "unreadNotifications": { "type": "integer" },
+                    "featured": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/MuseumCard" },
+                      "description": "Featured Museums"
+                    },
+                    "cities": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": { "type": "string" },
+                          "count": { "type": "integer" }
+                        }
+                      }
+                    },
+                    "categories": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "museums": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/MuseumCard" },
+                      "description": "See All"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/museums": {
+      "get": {
+        "tags": ["Home & Museums"],
+        "summary": "List museums (search / filter)",
+        "parameters": [
+          { "name": "search", "in": "query", "schema": { "type": "string" }, "example": "egyptian" },
+          { "name": "city", "in": "query", "schema": { "type": "string" }, "example": "Cairo" },
+          { "name": "category", "in": "query", "schema": { "type": "string" }, "example": "Pharaonic" }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": { "type": "integer", "example": 10 },
+                    "museums": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/Museum" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/museums/{id}": {
+      "get": {
+        "tags": ["Home & Museums"],
+        "summary": "One museum (details page)",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" }, "example": 1 }
+        ],
+        "responses": {
+          "200": {
+            "description": "Museum + its 9 ticket types",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/Museum" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ticketTypes": {
+                          "type": "array",
+                          "items": { "$ref": "#/components/schemas/TicketType" }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": { "description": "Not found" }
+        }
+      }
+    },
+    "/api/bookings/availability": {
+      "get": {
+        "tags": ["Booking"],
+        "summary": "Available times + prices + languages (call it before showing \"Select Time\")",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "museumId", "in": "query", "required": true, "schema": { "type": "integer" }, "example": 1 },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string" },
+            "example": "2026-12-01",
+            "description": "YYYY-MM-DD, today .. +90 days"
+          },
+          {
+            "name": "tourType",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "enum": ["regular", "self_guided", "robot"] },
+            "example": "robot",
+            "description": "Regular Ticket = regular, Ticket with Robot = robot, Self-Guided Ticket = self_guided"
+          }
+        ],
+        "responses": {
+          "200": { "description": "OK" },
+          "400": { "description": "Bad date / tourType" },
+          "404": { "description": "Museum not found" }
+        }
+      }
+    },
+    "/api/bookings": {
+      "post": {
+        "tags": ["Booking"],
+        "summary": "Create a booking (regular / robot / self-guided)",
+        "description": "Robot tours: max 5 people per time. Regular and self-guided: unlimited. The response contains `qrCode`.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["museumId", "visitDate", "time", "tourType", "nationality"],
+                "properties": {
+                  "museumId": { "type": "integer", "example": 1 },
+                  "visitDate": { "type": "string", "example": "2026-12-01" },
+                  "time": { "type": "string", "example": "09:00", "description": "`time` from availability.times" },
+                  "tourType": { "type": "string", "enum": ["regular", "self_guided", "robot"], "example": "robot" },
+                  "nationality": { "type": "string", "enum": ["egyptian", "foreigner"], "example": "egyptian" },
+                  "isStudent": { "type": "boolean", "default": false, "description": "Egyptians only" },
+                  "tourLanguage": {
+                    "type": "string",
+                    "enum": ["ar", "en", "fr", "de", "es", "it"],
+                    "example": "en",
+                    "description": "Required for robot and self_guided"
+                  },
+                  "numPeople": { "type": "integer", "default": 1, "minimum": 1 }
+                }
+              },
+              "examples": {
+                "robot": {
+                  "summary": "Robot ticket",
+                  "value": {
+                    "museumId": 1,
+                    "visitDate": "2026-12-01",
+                    "time": "09:00",
+                    "tourType": "robot",
+                    "nationality": "egyptian",
+                    "isStudent": true,
+                    "tourLanguage": "en"
+                  }
+                },
+                "regular": {
+                  "summary": "Regular ticket",
+                  "value": {
+                    "museumId": 1,
+                    "visitDate": "2026-12-01",
+                    "time": "11:00",
+                    "tourType": "regular",
+                    "nationality": "foreigner"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Booked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": { "type": "string", "example": "Booking created successfully" },
+                    "booking": { "$ref": "#/components/schemas/Booking" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation error" },
+          "401": { "description": "No token" },
+          "403": { "description": "Expired token" },
+          "404": { "description": "Ticket not available" },
+          "409": { "description": "Robot time is full" }
+        }
+      },
+      "get": {
+        "tags": ["Booking"],
+        "summary": "My bookings",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["upcoming", "completed", "cancelled"] } },
+          { "name": "tourType", "in": "query", "schema": { "type": "string", "enum": ["regular", "self_guided", "robot"] } }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": { "type": "integer" },
+                    "bookings": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/Booking" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bookings/{id}": {
+      "get": {
+        "tags": ["Booking"],
+        "summary": "One booking",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Booking" }
+              }
+            }
+          },
+          "404": { "description": "Not found" }
+        }
+      }
+    },
+    "/api/bookings/{id}/cancel": {
+      "patch": {
+        "tags": ["Booking"],
+        "summary": "Cancel an upcoming booking",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": { "type": "string" },
+                    "booking": { "$ref": "#/components/schemas/Booking" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Already cancelled / used / past" },
+          "404": { "description": "Not found" }
+        }
+      }
+    },
+    "/api/notifications": {
+      "get": {
+        "tags": ["Notifications"],
+        "summary": "My notifications",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": { "type": "integer" },
+                    "unreadCount": { "type": "integer" },
+                    "notifications": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/Notification" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/{id}/read": {
+      "patch": {
+        "tags": ["Notifications"],
+        "summary": "Mark one as read",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "OK" },
+          "404": { "description": "Not found" }
+        }
+      }
+    },
+    "/api/notifications/read-all": {
+      "patch": {
+        "tags": ["Notifications"],
+        "summary": "Mark all as read",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "OK" }
+        }
+      }
+    },
+    "/api/robot/scan": {
+      "post": {
+        "tags": ["Robot"],
+        "summary": "Robot scans a booking QR and starts the tour",
+        "security": [{ "robotKey": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["robotId", "qrCode"],
+                "properties": {
+                  "robotId": { "type": "integer", "example": 1 },
+                  "qrCode": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Tour started" },
+          "400": { "description": "NOT_ROBOT_TOUR | CANCELLED | NOT_TODAY" },
+          "403": { "description": "WRONG_MUSEUM" },
+          "404": { "description": "INVALID_QR" },
+          "409": { "description": "ALREADY_USED" },
+          "410": { "description": "EXPIRED" }
+        }
+      }
+    },
+    "/api/robot/tours/{id}/end": {
+      "patch": {
+        "tags": ["Robot"],
+        "summary": "Robot finished the tour",
+        "security": [{ "robotKey": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "robotId": { "type": "integer" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Tour completed" }
+        }
+      }
+    },
+    "/api/robot/heartbeat": {
+      "post": {
+        "tags": ["Robot"],
+        "summary": "Robot live status",
+        "security": [{ "robotKey": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "robotId": { "type": "integer" },
+                  "batteryLevel": { "type": "integer" },
+                  "voltage": { "type": "number" },
+                  "current": { "type": "number" },
+                  "isCharging": { "type": "boolean" },
+                  "x": { "type": "number" },
+                  "y": { "type": "number" },
+                  "tourId": { "type": "integer" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "ok" }
+        }
+      }
+    }
+  }
+}

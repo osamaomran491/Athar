@@ -1,0 +1,63 @@
+/* Bookings Overview chart (Dashboard) — uses the dashboard glass-card + --d-* tokens */
+.dash__row {
+  display: flex; align-items: flex-start; gap: 24px;
+  margin: 40px 48px 0 60px;
+}
+.dash__row > .bchart { flex: 1 1 0; min-width: 0; }
+.dash__row > .robot-panel { flex: 0 0 min(600px, 45%); width: auto; margin: 0; }
+
+.bchart { padding: 20px 28px 22px; transition: background .4s ease; }
+.bchart__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.bchart__title { font-size: 20px; font-weight: 500; color: var(--d-ink); }
+.bchart__sub { margin-top: 2px; font-size: 13px; color: var(--d-muted); }
+
+.bchart__range { display: flex; gap: 6px; }
+.bchart__chip {
+  height: 30px; padding: 0 14px; border-radius: 15px; cursor: pointer;
+  border: 1px solid var(--d-line); background: transparent; color: var(--d-text);
+  font: inherit; font-size: 13px; transition: background .2s, color .2s, border-color .2s;
+}
+.bchart__chip:hover { border-color: var(--d-tan); }
+.bchart__chip.is-on { background: var(--d-pill); border-color: var(--d-tan); color: var(--d-brown); font-weight: 500; }
+
+.bchart__legend { display: flex; gap: 18px; margin: 14px 0 6px; font-size: 13px; color: var(--d-text); min-height: 18px; }
+.bchart__legend span { display: inline-flex; align-items: center; gap: 6px; }
+.bchart__sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.bchart__sw--museum, .bchart__bar--museum { fill: #d4a84f; background: #d4a84f; }
+.bchart__sw--robot,  .bchart__bar--robot  { fill: #7a6248; background: #7a6248; }
+[data-theme="dark"] .bchart__sw--museum, [data-theme="dark"] .bchart__bar--museum { fill: #c8923a; background: #c8923a; }
+[data-theme="dark"] .bchart__sw--robot,  [data-theme="dark"] .bchart__bar--robot  { fill: #e0c48a; background: #e0c48a; }
+
+.bchart__plot { position: relative; width: 100%; }
+.bchart__plot svg { display: block; overflow: visible; }
+.bchart__grid { stroke: var(--d-line); stroke-width: 1; stroke-dasharray: 3 4; }
+.bchart__tick { font-size: 11.5px; fill: var(--d-muted); }
+.bchart__hover { fill: var(--d-pill); opacity: .55; }
+.bchart__bar { transition: opacity .2s; }
+.bchart__tip rect { fill: var(--d-ink); }
+.bchart__tip text { font-size: 12px; fill: var(--d-bg); }
+.bchart__tip .bchart__tip-title { font-weight: 600; }
+.bchart__empty {
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  font-size: 14px; color: var(--d-muted);
+}
+
+.bchart__tabs { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.bchart__tab {
+  height: 38px; padding: 0 20px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--d-line); background: transparent; color: var(--d-text);
+  font: inherit; font-size: 14px; font-weight: 500;
+  transition: background .2s, transform .2s, border-color .2s;
+}
+.bchart__tab:hover { transform: translateY(-1px); border-color: var(--d-tan); }
+.bchart__tab.is-on { background: #e9b872; border-color: #e9b872; color: #3d2f1a; }
+[data-theme="dark"] .bchart__tab.is-on { background: rgba(160,120,40,.55); border-color: #a07828; color: #ede5d0; }
+
+@media (max-width: 1100px) {
+  .dash__row { flex-direction: column; margin: 28px 32px 0 0; }
+  .dash__row > .bchart, .dash__row > .robot-panel { flex: none; width: 100%; }
+}
+@media (max-width: 767px) {
+  .dash__row { margin: 18px 0 0; gap: 16px; }
+  .bchart { padding: 16px; }
+}
