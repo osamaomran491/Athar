@@ -1,4 +1,3 @@
-import { USER_WEB_URL } from "../utils/permissions";
 import {
   USER_WEB_URL,
   canAccessPage as checkPageAccess,
