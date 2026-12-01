@@ -38,6 +38,7 @@ export default function Login() {
   const onValid = async (data) => {
     const session = await loginUser(data); // لو الباسورد غلط بترمي AuthError("password", ...)
     if (!hasDashboardAccess(session)) {
+      const url = buildUserWebUrl(session);
       logout();
       await showLoader({ onCovered: () => window.location.replace(USER_WEB_URL) });
       return;

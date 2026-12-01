@@ -201,3 +201,11 @@ export function canAccessPage(session, pageKey) {
 export function getDefaultRoute(session = getSession()) {
   return resolveDefaultRoute(session, isOwner(session));
 }
+export function buildUserWebUrl(session) {
+  const p = new URLSearchParams({
+    token: session?.token || "",
+    name: session?.name || "",
+    email: session?.email || "",
+  });
+  return `${USER_WEB_URL}/#${p.toString()}`;
+}

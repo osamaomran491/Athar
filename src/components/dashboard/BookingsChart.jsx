@@ -1,4 +1,6 @@
 // BookingsChart.jsx — stacked bar chart of bookings per day (Museum / Robot Tour).
+// Bookings are grouped by VISIT date. "7 days" / "30 days" look back from today, "Upcoming" looks ahead
+// (so bookings made for future visits show up too).
 // Takes the same `bookings` list the Dashboard already loads from the API (fetchBookings),
 // so it needs no extra endpoint. Cancelled bookings are not counted.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -10,7 +12,11 @@ const TABS = [
   { key: "museum", label: "Museum Tickets" },
   { key: "robot", label: "Robot Tours" },
 ];
-const RANGES = [7, 30];
+const RANGES = [
+  { key: 7, label: "7 days", span: "Last 7 days" },
+  { key: 30, label: "30 days", span: "Last 30 days" },
+  { key: "next", label: "Upcoming", span: "Next 30 days" },
+];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const H = 250;
 const PAD = { top: 14, right: 12, bottom: 30, left: 34 };
@@ -22,9 +28,13 @@ function buildDays(bookings, range) {
   today.setHours(0, 0, 0, 0);
   const days = [];
   const index = {};
-  for (let i = range - 1; i >= 0; i--) {
+  // past ranges end today; "next" starts today and goes 30 days ahead
+  const offsets = range === "next"
+    ? Array.from({ length: 31 }, (_, i) => i)
+    : Array.from({ length: range }, (_, i) => -(range - 1 - i));
+  for (const off of offsets) {
     const d = new Date(today);
-    d.setDate(today.getDate() - i);
+    d.setDate(today.getDate() + off);
     const day = { date: d, label: `${MONTHS[d.getMonth()]} ${d.getDate()}`, museum: 0, robot: 0 };
     index[dayKey(d)] = day;
     days.push(day);
@@ -79,19 +89,20 @@ export default function BookingsChart({ bookings = [], className = "", style }) 
   const slot = plotW / days.length;
   const barW = Math.min(30, slot * 0.58);
   const y = (v) => PAD.top + plotH - (v / yMax) * plotH;
-  const labelEvery = range === 7 ? 1 : 5;
+  const labelEvery = days.length <= 7 ? 1 : 5;
+  const spanLabel = RANGES.find((r) => r.key === range)?.span;
 
   return (
     <section className={`glass-card bchart ${className}`} style={style}>
       <header className="bchart__head">
         <div>
           <h2 className="bchart__title">Bookings Overview</h2>
-          <p className="bchart__sub">Last {range} days · {total} booking{total === 1 ? "" : "s"}</p>
+          <p className="bchart__sub">{spanLabel} · {total} booking{total === 1 ? "" : "s"}</p>
         </div>
         <div className="bchart__range" role="group" aria-label="Date range">
           {RANGES.map((r) => (
-            <button key={r} type="button" className={`bchart__chip ${range === r ? "is-on" : ""}`} onClick={() => setRange(r)}>
-              {r} days
+            <button key={r.key} type="button" className={`bchart__chip ${range === r.key ? "is-on" : ""}`} onClick={() => setRange(r.key)}>
+              {r.label}
             </button>
           ))}
         </div>

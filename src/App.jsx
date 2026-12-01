@@ -24,6 +24,7 @@ import {
 
 function RedirectToUserWeb() {
   useEffect(() => {
+    const url = buildUserWebUrl(getSession());
     logout();
     window.location.replace(USER_WEB_URL);
   }, []);
