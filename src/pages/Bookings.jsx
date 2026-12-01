@@ -32,6 +32,8 @@ import {
   formatFullDate,
   formatId,
   humanizeKey,
+  parseBookingDate,
+  toLocalInput,
   PAYMENT_LABELS,
   PAYMENT_METHODS,
   STATUS_LABELS,
@@ -73,8 +75,8 @@ function matchesFilters(b, f) {
   if (f.type !== "all" && b.type !== f.type) return false;
   if (f.status !== "all" && b.status !== f.status) return false;
   if (f.date || f.timeFrom || f.timeTo) {
-    const d = new Date(b.date);
-    if (Number.isNaN(d.getTime())) return false;
+    const d = parseBookingDate(b.date);
+    if (!d) return false;
     if (f.date && `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` !== f.date) return false;
     const t = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     if (f.timeFrom && t < f.timeFrom) return false;
@@ -126,7 +128,7 @@ function DetailsModal({
     if (booking) {
       setEditForm({
         visitor: booking.visitor || "",
-        date: booking.date ? new Date(booking.date).toISOString().slice(0, 16) : "",
+        date: toLocalInput(booking.date),
         type: booking.type || "Museum",
         status: booking.status || "confirmed",
         paymentMethod: booking.paymentMethod || "",

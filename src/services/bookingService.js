@@ -3,6 +3,7 @@
 // Supports localStorage persistence so user actions (Accept, Reject, Edit, Cancel & Refund)
 // survive page refresh and dynamically sync with the Dashboard!
 import { getToken } from "./authService";
+import { combineDateAndTime, parseBookingDate } from "../utils/bookingFormat";
 
 const API_URL = import.meta.env.VITE_API_URL;
 // Admin endpoint: returns ALL bookings (the old /api/bookings only returns the logged-in admin's own bookings).
@@ -64,7 +65,7 @@ const pick = (obj, keys) => {
 
 function normalizeType(raw) {
   const t = String(raw || "").toLowerCase();
-  return t.includes("robot") ? "Robot Tour" : "Museum";
+  return t.includes("robot") || t.includes("tour") || t.includes("guide") ? "Robot Tour" : "Museum";
 }
 
 function normalizeStatus(raw) {
@@ -90,23 +91,29 @@ export function normalizeBooking(raw = {}, index = 0) {
   const rawId = pick(raw, ["id", "_id", "bookingId", "booking_id"]);
   const id = rawId ?? index + 1;
 
-  const tickets = Number(pick(raw, ["tickets", "ticketCount", "ticket_count"])) || 1;
+  const tickets = Number(pick(raw, ["numPeople", "num_people", "tickets", "ticketCount", "ticket_count"])) || 1;
   const totalPrice = Number(pick(raw, ["totalPrice", "total_price", "price", "amount"])) || 0;
 
   return {
     id,
     visitor: pick(raw, ["visitor", "visitorName", "visitor_name", "user.name", "userName", "name", "customerName"]) || "—",
     email: pick(raw, ["email", "visitorEmail", "visitor_email", "user.email"]) || "",
-    phone: pick(raw, ["phone", "visitorPhone", "visitor_phone", "user.phone"]) || "",
+    phone: pick(raw, ["contact", "phone", "visitorPhone", "visitor_phone", "user.phone"]) || "",
     nationality: pick(raw, ["nationality", "visitorNationality", "visitor_nationality", "user.nationality", "country"]) || "",
-    date: pick(raw, ["dateTime", "date_time", "visitDate", "visit_date", "date", "bookingDate", "createdAt"]),
-    type: normalizeType(pick(raw, ["type", "bookingType", "booking_type", "category"])),
-    status: normalizeStatus(pick(raw, ["status", "bookingStatus", "booking_status"])),
+    // If the API sends the day and the time of day as two fields, join them (otherwise the time is lost
+    // and a date-only value would show up as 2:00AM).
+    date: combineDateAndTime(
+      pick(raw, ["dateTime", "date_time", "datetime", "visitDate", "visit_date", "date", "bookingDate", "booking_date", "createdAt"]),
+      pick(raw, ["time", "visitTime", "visit_time", "startTime", "start_time", "timeSlot", "time_slot", "slot", "bookingTime", "booking_time", "tourTime", "tour_time"])
+    ),
+    type: normalizeType(pick(raw, ["tourType", "tour_type", "type", "bookingType", "booking_type", "category", "ticketType.name"])),
+    // `bookingStatus` is the real decision (pending / confirmed / cancelled); `status` (upcoming / completed) only says when the visit is
+    status: normalizeStatus(pick(raw, ["bookingStatus", "booking_status", "status"])),
     tickets,
     totalPrice,
     paymentStatus: pick(raw, ["paymentStatus", "payment_status"]) || "paid",
     paymentMethod: normalizePaymentMethod(pick(raw, ["paymentMethod", "payment_method", "payment.method", "paymentType", "payment_type"])),
-    museum: pick(raw, ["museum", "museumName", "museum_name"]) || "",
+    museum: pick(raw, ["museum.name", "museumName", "museum_name"]) || "",
     raw,
   };
 }
@@ -134,9 +141,19 @@ function applyOverrides(list) {
 /* ---------- Public Booking API ---------- */
 export async function fetchBookings() {
   // Data comes only from the API. An empty list is valid (table shows "No bookings found").
-  const rawList = toList(await request(LIST_PATH));
+  // The API is paginated ({ bookings, page, limit, totalPages, total }) → read every page,
+  // otherwise the table / cards / chart would only ever see the first 20 bookings.
+  const first = await request(LIST_PATH);
+  let rawList = toList(first);
+  const totalPages = Math.min(Number(first?.totalPages) || 1, 100);
+  if (totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, i) => request(`${LIST_PATH}?page=${i + 2}`))
+    );
+    rawList = rawList.concat(...rest.map(toList));
+  }
   const normalized = rawList.map((item, idx) => normalizeBooking(item, idx));
-  return { list: applyOverrides(normalized), demo: false };
+  return { list: normalized, demo: false };
 }
 
 export async function fetchBookingById(id, { demo = false, fallback } = {}) {
@@ -157,68 +174,56 @@ export async function fetchBookingById(id, { demo = false, fallback } = {}) {
 }
 
 /** Update booking status (Accept / Reject / Cancel). */
+/** Our field names -> the backend's field names (what PATCH /api/admin/bookings/<id>/ receives). */
+function toApiPayload(fields = {}) {
+  const rename = { status: "bookingStatus", tickets: "numPeople", phone: "contact" };
+  const out = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (key === "date") {
+      const d = parseBookingDate(value);
+      if (d) {
+        const p = (n) => String(n).padStart(2, "0");
+        out.visitDate = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+        out.startTime = `${p(d.getHours())}:${p(d.getMinutes())}`;
+      }
+      continue;
+    }
+    // visitor name / email belong to the user account and the type to the ticket — not editable on a booking
+    if (key === "visitor" || key === "email" || key === "type") continue;
+    out[rename[key] || key] = value;
+  }
+  return out;
+}
+
+async function patchBooking(id, changes, demo) {
+  if (!demo) {
+    // throws if the server refuses → the page shows an error and nothing is changed locally
+    await request(UPDATE_PATH(id), { method: "PATCH", body: JSON.stringify(toApiPayload(changes)) });
+  }
+  // let the Dashboard reload (it re-reads the real data from the API)
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("athar_bookings_updated"));
+}
+
 export async function updateBookingStatus(id, newStatus, { demo = false } = {}) {
   const changes = { status: newStatus };
-  if (newStatus === "confirmed") {
-    changes.paymentStatus = "paid";
-  } else if (newStatus === "cancelled") {
-    changes.paymentStatus = "refunded";
-  }
+  if (newStatus === "confirmed") changes.paymentStatus = "paid";
+  else if (newStatus === "cancelled") changes.paymentStatus = "refunded";
 
-  saveStoredOverride(id, changes);
-
-  if (demo) {
-    return { success: true, status: newStatus };
-  }
-
-  try {
-    return await request(UPDATE_PATH(id), {
-      method: "PATCH",
-      body: JSON.stringify(changes),
-    });
-  } catch {
-    return { success: true, status: newStatus, local: true };
-  }
+  await patchBooking(id, changes, demo);
+  return { success: true, ...changes };
 }
 
 /** Cancel a booking and mark as refunded. */
 export async function cancelAndRefundBooking(id, { demo = false } = {}) {
-  const changes = {
-    status: "cancelled",
-    paymentStatus: "refunded",
-  };
-  saveStoredOverride(id, changes);
-
-  if (demo) {
-    return { success: true, ...changes };
-  }
-
-  try {
-    return await request(UPDATE_PATH(id), {
-      method: "PATCH",
-      body: JSON.stringify(changes),
-    });
-  } catch {
-    return { success: true, ...changes, local: true };
-  }
+  const changes = { status: "cancelled", paymentStatus: "refunded" };
+  await patchBooking(id, changes, demo);
+  return { success: true, ...changes };
 }
 
 /** Edit any details of a booking. */
 export async function updateBookingFields(id, fields, { demo = false } = {}) {
-  saveStoredOverride(id, fields);
-
-  if (demo) {
-    return { success: true, ...fields };
-  }
-
-  try {
-    return await request(UPDATE_PATH(id), {
-      method: "PATCH",
-      body: JSON.stringify(fields),
-    });
-  } catch {
-    return { success: true, ...fields, local: true };
-  }
+  await patchBooking(id, fields, demo);
+  return { success: true, ...fields };
 }
 
 /* ---------- Dashboard Calculation Helper ---------- */

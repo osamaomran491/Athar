@@ -2,6 +2,7 @@
 // Takes the same `bookings` list the Dashboard already loads from the API (fetchBookings),
 // so it needs no extra endpoint. Cancelled bookings are not counted.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { parseBookingDate } from "../../utils/bookingFormat";
 import "../../styles/bookingsChart.css";
 
 const TABS = [
@@ -30,8 +31,8 @@ function buildDays(bookings, range) {
   }
   bookings.forEach((b) => {
     if (b.status === "cancelled") return;
-    const d = new Date(b.date);
-    if (Number.isNaN(d.getTime())) return;
+    const d = parseBookingDate(b.date);
+    if (!d) return;
     const day = index[dayKey(d)];
     if (!day) return;
     if (b.type === "Robot Tour") day.robot += 1;
