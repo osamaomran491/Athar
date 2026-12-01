@@ -1,3 +1,4 @@
+import { USER_WEB_URL } from "../utils/permissions";
 import {
   USER_WEB_URL,
   canAccessPage as checkPageAccess,
@@ -207,5 +208,6 @@ export function buildUserWebUrl(session) {
     name: session?.name || "",
     email: session?.email || "",
   });
-  return `${USER_WEB_URL}/#${p.toString()}`;
+  const base = USER_WEB_URL.split("#")[0];
+  return `${base}#${p.toString()}`;
 }

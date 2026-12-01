@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
+import { buildUserWebUrl, getSession, logout } from "./services/authService";
 import Login from "./pages/Login.jsx";
 import Register from "./pages/Register.jsx";
 import ForgotPassword from "./pages/ForgotPassword.jsx";
@@ -14,7 +15,7 @@ import Bookings from "./pages/Bookings.jsx";
 import Setting from "./pages/Setting.jsx";
 import Moderators from "./pages/Moderators.jsx";
 import {
-  USER_WEB_URL,
+  buildUserWebUrl,
   canAccessPage,
   getDefaultRoute,
   getSession,
@@ -26,7 +27,7 @@ function RedirectToUserWeb() {
   useEffect(() => {
     const url = buildUserWebUrl(getSession());
     logout();
-    window.location.replace(USER_WEB_URL);
+    window.location.replace(url);
   }, []);
   return null;
 }

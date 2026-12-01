@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { LuMail, LuLockKeyhole } from "react-icons/lu";
-
+import { buildUserWebUrl } from "../services/authService";
 import AuthLayout from "../components/layout/AuthLayout";
 import TextField from "../components/ui/TextField";
 import Checkbox from "../components/ui/Checkbox";
@@ -40,7 +40,7 @@ export default function Login() {
     if (!hasDashboardAccess(session)) {
       const url = buildUserWebUrl(session);
       logout();
-      await showLoader({ onCovered: () => window.location.replace(USER_WEB_URL) });
+      await showLoader({ onCovered: () => window.location.replace(url) });
       return;
     }
     const target = getDefaultRoute(session) || "/dashboard";
