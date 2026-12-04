@@ -23,9 +23,11 @@
 .bchart__legend { display: flex; gap: 18px; margin: 14px 0 6px; font-size: 13px; color: var(--d-text); min-height: 18px; }
 .bchart__legend span { display: inline-flex; align-items: center; gap: 6px; }
 .bchart__sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-.bchart__sw--museum, .bchart__bar--museum { fill: #d4a84f; background: #d4a84f; }
+.bchart__sw--regular, .bchart__bar--regular { fill: #d4a84f; background: #d4a84f; }
+.bchart__sw--guided, .bchart__bar--guided { fill: #8a9a5b; background: #8a9a5b; }
 .bchart__sw--robot,  .bchart__bar--robot  { fill: #7a6248; background: #7a6248; }
-[data-theme="dark"] .bchart__sw--museum, [data-theme="dark"] .bchart__bar--museum { fill: #c8923a; background: #c8923a; }
+[data-theme="dark"] .bchart__sw--regular, [data-theme="dark"] .bchart__bar--regular { fill: #c8923a; background: #c8923a; }
+[data-theme="dark"] .bchart__sw--guided, [data-theme="dark"] .bchart__bar--guided { fill: #a3b57a; background: #a3b57a; }
 [data-theme="dark"] .bchart__sw--robot,  [data-theme="dark"] .bchart__bar--robot  { fill: #e0c48a; background: #e0c48a; }
 
 .bchart__plot { position: relative; width: 100%; }

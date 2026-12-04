@@ -1,6 +1,6 @@
 // Bookings.jsx
 // Route: /bookings  — "Booking Management" table
-//  • tabs: All Booking / Museum Tickets / Robot Tours (persisted in URL across refresh)
+//  • tabs: All Booking / Regular / Self-Guided / Robot (persisted in URL across refresh)
 //  • Filter By (name / type / date / time / status) · pagination
 //  • Table Actions: View / Accept / Reject
 //  • View Modal: Full details + Edit booking fields + Cancel & Refund option
@@ -42,8 +42,9 @@ import {
 const PAGE_SIZE = 6;
 const TABS = [
   { key: "all", label: "All Booking", match: () => true },
-  { key: "museum", label: "Museum Tickets", match: (b) => b.type === "Museum" },
-  { key: "robot", label: "Robot Tours", match: (b) => b.type === "Robot Tour" },
+  { key: "regular", label: "Regular Ticket", match: (b) => b.type === "Regular" },
+  { key: "self_guided", label: "Self-Guided Ticket", match: (b) => b.type === "Self-Guided" },
+  { key: "robot", label: "Ticket with Robot", match: (b) => b.type === "Robot Tour" },
 ];
 const COLUMNS = [
   { key: "id", label: "ID" },
@@ -57,7 +58,8 @@ const COLUMNS = [
 const EMPTY_FILTERS = { name: "", type: "all", date: "", timeFrom: "", timeTo: "", status: "all" };
 const TYPE_OPTIONS = [
   { value: "all", label: "All types" },
-  { value: "Museum", label: "Museum" },
+  { value: "Regular", label: "Regular" },
+  { value: "Self-Guided", label: "Self-Guided" },
   { value: "Robot Tour", label: "Robot Tour" },
 ];
 const STATUS_OPTIONS = [
@@ -112,7 +114,7 @@ function DetailsModal({
   const [editForm, setEditForm] = useState({
     visitor: "",
     date: "",
-    type: "Museum",
+    type: "Regular",
     status: "confirmed",
     paymentMethod: "",
     tickets: 1,
@@ -129,7 +131,7 @@ function DetailsModal({
       setEditForm({
         visitor: booking.visitor || "",
         date: toLocalInput(booking.date),
-        type: booking.type || "Museum",
+        type: booking.type || "Regular",
         status: booking.status || "confirmed",
         paymentMethod: booking.paymentMethod || "",
         tickets: booking.tickets || 1,
@@ -344,7 +346,8 @@ function DetailsModal({
                   value={editForm.type}
                   onChange={(e) => setEditForm({ ...editForm, type: e.target.value })}
                 >
-                  <option value="Museum">Museum</option>
+                  <option value="Regular">Regular</option>
+                  <option value="Self-Guided">Self-Guided</option>
                   <option value="Robot Tour">Robot Tour</option>
                 </select>
               </label>

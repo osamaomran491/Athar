@@ -1,6 +1,4 @@
-// BookingsChart.jsx — stacked bar chart of bookings per day (Museum / Robot Tour).
-// Bookings are grouped by VISIT date. "7 days" / "30 days" look back from today, "Upcoming" looks ahead
-// (so bookings made for future visits show up too).
+// BookingsChart.jsx — stacked bar chart of bookings per day (Regular / Self-Guided / Robot).
 // Takes the same `bookings` list the Dashboard already loads from the API (fetchBookings),
 // so it needs no extra endpoint. Cancelled bookings are not counted.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -9,14 +7,17 @@ import "../../styles/bookingsChart.css";
 
 const TABS = [
   { key: "all", label: "All Booking" },
-  { key: "museum", label: "Museum Tickets" },
-  { key: "robot", label: "Robot Tours" },
+  { key: "regular", label: "Regular Ticket" },
+  { key: "guided", label: "Self-Guided Ticket" },
+  { key: "robot", label: "Ticket with Robot" },
 ];
-const RANGES = [
-  { key: 7, label: "7 days", span: "Last 7 days" },
-  { key: 30, label: "30 days", span: "Last 30 days" },
-  { key: "next", label: "Upcoming", span: "Next 30 days" },
+// stack order (bottom -> top), legend / tooltip labels
+const SERIES = [
+  { key: "regular", label: "Regular" },
+  { key: "guided", label: "Self-Guided" },
+  { key: "robot", label: "Robot" },
 ];
+const RANGES = [7, 30];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const H = 250;
 const PAD = { top: 14, right: 12, bottom: 30, left: 34 };
@@ -28,14 +29,10 @@ function buildDays(bookings, range) {
   today.setHours(0, 0, 0, 0);
   const days = [];
   const index = {};
-  // past ranges end today; "next" starts today and goes 30 days ahead
-  const offsets = range === "next"
-    ? Array.from({ length: 31 }, (_, i) => i)
-    : Array.from({ length: range }, (_, i) => -(range - 1 - i));
-  for (const off of offsets) {
+  for (let i = range - 1; i >= 0; i--) {
     const d = new Date(today);
-    d.setDate(today.getDate() + off);
-    const day = { date: d, label: `${MONTHS[d.getMonth()]} ${d.getDate()}`, museum: 0, robot: 0 };
+    d.setDate(today.getDate() - i);
+    const day = { date: d, label: `${MONTHS[d.getMonth()]} ${d.getDate()}`, regular: 0, guided: 0, robot: 0 };
     index[dayKey(d)] = day;
     days.push(day);
   }
@@ -46,7 +43,8 @@ function buildDays(bookings, range) {
     const day = index[dayKey(d)];
     if (!day) return;
     if (b.type === "Robot Tour") day.robot += 1;
-    else day.museum += 1;
+    else if (b.type === "Self-Guided") day.guided += 1;
+    else day.regular += 1;
   });
   return days;
 }
@@ -77,9 +75,9 @@ export default function BookingsChart({ bookings = [], className = "", style }) 
   }, []);
 
   const days = useMemo(() => buildDays(bookings, range), [bookings, range]);
-  const showM = tab !== "robot";
-  const showR = tab !== "museum";
-  const totals = days.map((d) => (showM ? d.museum : 0) + (showR ? d.robot : 0));
+  const shown = SERIES.filter((x) => tab === "all" || tab === x.key);
+  const valueOf = (d) => shown.reduce((sum, x) => sum + d[x.key], 0);
+  const totals = days.map(valueOf);
   const total = totals.reduce((a, b) => a + b, 0);
   const ticks = niceTicks(Math.max(...totals, 0));
   const yMax = ticks[ticks.length - 1];
@@ -89,28 +87,28 @@ export default function BookingsChart({ bookings = [], className = "", style }) 
   const slot = plotW / days.length;
   const barW = Math.min(30, slot * 0.58);
   const y = (v) => PAD.top + plotH - (v / yMax) * plotH;
-  const labelEvery = days.length <= 7 ? 1 : 5;
-  const spanLabel = RANGES.find((r) => r.key === range)?.span;
+  const labelEvery = range === 7 ? 1 : 5;
 
   return (
     <section className={`glass-card bchart ${className}`} style={style}>
       <header className="bchart__head">
         <div>
           <h2 className="bchart__title">Bookings Overview</h2>
-          <p className="bchart__sub">{spanLabel} · {total} booking{total === 1 ? "" : "s"}</p>
+          <p className="bchart__sub">Last {range} days · {total} booking{total === 1 ? "" : "s"}</p>
         </div>
         <div className="bchart__range" role="group" aria-label="Date range">
           {RANGES.map((r) => (
-            <button key={r.key} type="button" className={`bchart__chip ${range === r.key ? "is-on" : ""}`} onClick={() => setRange(r.key)}>
-              {r.label}
+            <button key={r} type="button" className={`bchart__chip ${range === r ? "is-on" : ""}`} onClick={() => setRange(r)}>
+              {r} days
             </button>
           ))}
         </div>
       </header>
 
       <div className="bchart__legend">
-        {showM && <span><i className="bchart__sw bchart__sw--museum" />Museum</span>}
-        {showR && <span><i className="bchart__sw bchart__sw--robot" />Robot Tour</span>}
+        {shown.map((x) => (
+          <span key={x.key}><i className={`bchart__sw bchart__sw--${x.key}`} />{x.label}</span>
+        ))}
       </div>
 
       <div className="bchart__plot" ref={boxRef}>
@@ -124,16 +122,24 @@ export default function BookingsChart({ bookings = [], className = "", style }) 
 
           {days.map((d, i) => {
             const cx = PAD.left + slot * i + slot / 2;
-            const m = showM ? d.museum : 0;
-            const r = showR ? d.robot : 0;
-            const hM = (m / yMax) * plotH;
-            const hR = (r / yMax) * plotH;
+            let base = 0; // height already stacked below the current segment
+            const segs = shown.map((x) => {
+              const h = (d[x.key] / yMax) * plotH;
+              const seg = { key: x.key, count: d[x.key], h, offset: base };
+              base += h;
+              return seg;
+            });
             return (
               <g key={d.label} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
                 <rect x={PAD.left + slot * i} y={PAD.top} width={slot} height={plotH} fill="transparent" />
                 {hover === i && <rect x={PAD.left + slot * i + 2} y={PAD.top} width={slot - 4} height={plotH} className="bchart__hover" rx="8" />}
-                {m > 0 && <rect x={cx - barW / 2} y={y(0) - hM} width={barW} height={Math.max(hM - (r > 0 ? 1 : 0), 0)} rx="4" className="bchart__bar bchart__bar--museum" />}
-                {r > 0 && <rect x={cx - barW / 2} y={y(0) - hM - hR} width={barW} height={hR} rx="4" className="bchart__bar bchart__bar--robot" />}
+                {segs.map((g, k) =>
+                  g.count > 0 ? (
+                    <rect key={g.key} x={cx - barW / 2} y={y(0) - g.offset - g.h} width={barW}
+                      height={Math.max(g.h - (k < segs.length - 1 && segs.slice(k + 1).some((n) => n.count > 0) ? 1 : 0), 0)}
+                      rx="4" className={`bchart__bar bchart__bar--${g.key}`} />
+                  ) : null
+                )}
                 {(i % labelEvery === 0 || i === days.length - 1) && (
                   <text x={cx} y={H - 9} textAnchor="middle" className="bchart__tick">{d.label}</text>
                 )}
@@ -145,9 +151,8 @@ export default function BookingsChart({ bookings = [], className = "", style }) 
             const d = days[hover];
             const cx = PAD.left + slot * hover + slot / 2;
             const lines = [d.label];
-            if (showM) lines.push(`Museum: ${d.museum}`);
-            if (showR) lines.push(`Robot Tour: ${d.robot}`);
-            const w = 118;
+            shown.forEach((x) => lines.push(`${x.label}: ${d[x.key]}`));
+            const w = 130;
             const x = Math.min(Math.max(cx - w / 2, 2), width - w - 2);
             return (
               <g className="bchart__tip" pointerEvents="none">

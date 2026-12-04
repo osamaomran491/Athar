@@ -63,9 +63,12 @@ const pick = (obj, keys) => {
   return null;
 };
 
+// tourType from the API: robot | self_guided | regular
 function normalizeType(raw) {
-  const t = String(raw || "").toLowerCase();
-  return t.includes("robot") || t.includes("tour") || t.includes("guide") ? "Robot Tour" : "Museum";
+  const t = String(raw || "").toLowerCase().replace(/[\s-]+/g, "_");
+  if (t.includes("robot")) return "Robot Tour";
+  if (t.includes("self")) return "Self-Guided";
+  return "Regular";
 }
 
 function normalizeStatus(raw) {
@@ -85,18 +88,9 @@ function normalizePaymentMethod(raw) {
   if (m.includes("cash")) return "cash";
   return null;
 }
-const text = (v) =>
-  v == null ? "" :
-  typeof v === "object" ? (v.name || v.fullName || v.title || v.email || JSON.stringify(v)) :
-  String(v);
-  const phoneText = (v) => {
-  if (v && typeof v === "object") {
-    return v.phone || v.mobile || v.phoneNumber || v.phone_number || v.number || v.tel || "";
-  }
-  return v == null ? "" : String(v);
-};
+
 export function normalizeBooking(raw = {}, index = 0) {
-  // Use the real id coming from the API; fall back to position only if the API sent none.
+  // Use the real database id coming from the API; fall back to position only if the API sent none.
   const rawId = pick(raw, ["id", "_id", "bookingId", "booking_id"]);
   const id = rawId ?? index + 1;
 
@@ -105,10 +99,14 @@ export function normalizeBooking(raw = {}, index = 0) {
 
   return {
     id,
-    visitor: text(pick(raw, ["visitor", "visitorName", "visitor_name", "user.name", "userName", "name", "customerName"])) || "—",
-    email: text(pick(raw, ["email", "visitorEmail", "visitor_email", "user.email"])),
-    phone: phoneText(pick(raw, ["contact", "phone", "visitorPhone", "visitor_phone", "user.phone"])),
-    nationality: text(pick(raw, ["nationality", "visitorNationality", "visitor_nationality", "user.nationality", "country"])),
+    // Ticket holder name first (booking.contact.name), then the account name (booking.user.name)
+    visitor: pick(raw, ["contact.name", "user.name", "visitor", "visitorName", "visitor_name", "userName", "name", "customerName"]) || "—",
+    email: pick(raw, ["contact.email", "email", "visitorEmail", "visitor_email", "user.email"]) || "",
+    phone:
+      pick(raw, ["contact.phone", "phone", "visitorPhone", "visitor_phone", "user.phone"]) ||
+      (typeof raw.contact === "string" ? raw.contact : "") ||
+      "",
+    nationality: pick(raw, ["nationality", "visitorNationality", "visitor_nationality", "user.nationality", "country"]) || "",
     // If the API sends the day and the time of day as two fields, join them (otherwise the time is lost
     // and a date-only value would show up as 2:00AM).
     date: combineDateAndTime(
@@ -120,12 +118,20 @@ export function normalizeBooking(raw = {}, index = 0) {
     status: normalizeStatus(pick(raw, ["bookingStatus", "booking_status", "status"])),
     tickets,
     totalPrice,
-    paymentStatus: text(pick(raw, ["paymentStatus", "payment_status"])) || "paid",
+    paymentStatus: pick(raw, ["paymentStatus", "payment_status"]) || "paid",
     paymentMethod: normalizePaymentMethod(pick(raw, ["paymentMethod", "payment_method", "payment.method", "paymentType", "payment_type"])),
-    museum: text(pick(raw, ["museum.name", "museumName", "museum_name"])),
+    museum: pick(raw, ["museum.name", "museumName", "museum_name"]) || "",
     raw,
   };
 }
+
+/** Sort by database id (numeric when possible) — highest id first. Use `compareIdDesc(b, a)` order flipped for ascending. */
+const compareIdDesc = (a, b) => {
+  const x = Number(a.id);
+  const y = Number(b.id);
+  if (Number.isFinite(x) && Number.isFinite(y)) return y - x;
+  return String(b.id).localeCompare(String(a.id), undefined, { numeric: true });
+};
 
 const toList = (data) => {
   const list = Array.isArray(data) ? data : data.bookings || data.data || data.items || data.results || [];
@@ -162,7 +168,10 @@ export async function fetchBookings() {
     rawList = rawList.concat(...rest.map(toList));
   }
   const normalized = rawList.map((item, idx) => normalizeBooking(item, idx));
-  return { list: normalized, demo: false };
+  // Remove duplicates (same id returned on two pages) and order by database id, newest (highest id) first.
+  const unique = [...new Map(normalized.map((b) => [String(b.id), b])).values()];
+  unique.sort(compareIdDesc);
+  return { list: unique, demo: false };
 }
 
 export async function fetchBookingById(id, { demo = false, fallback } = {}) {

@@ -30,7 +30,7 @@
 VITE_API_URL=
 
 VITE_OWNER_EMAIL=your-owner-email@example.com
-VITE_USER_WEB_URL=https://clarafahem-cell.github.io/athar-museums/?page=museums
+VITE_USER_WEB_URL=https://clarafahem-cell.github.io/athar-museums/?page=home
 ```
 
 ---
@@ -50,7 +50,7 @@ export const PERMS_KEY = "Athar_perms";
 export const DEMO_MODS_KEY = "Athar_moderators_demo";
 export const USER_WEB_URL =
   import.meta.env.VITE_USER_WEB_URL ||
-  "https://clarafahem-cell.github.io/athar-museums/?page=museums";
+  "https://clarafahem-cell.github.io/athar-museums/?page=home";
 
 export const DASHBOARD_PAGES = [
   { key: "dashboard", label: "Dashboard", path: "/dashboard" },
