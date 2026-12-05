@@ -6,13 +6,18 @@ import RobotMap from "../components/robots/RobotMap";
 import { StatusCheckIcon, BatteryBoltIcon, PauseCircleIcon, BoltCircleIcon, PlayCircleIcon } from "../components/robots/RobotIcons";
 import { ROBOTS, liveStatusLabels } from "../data/robotsData";
 import useRobotSim, { useRobotState } from "../hooks/useRobotSim";
+import useApiRobots from "../hooks/useApiRobots";
 import { getSession, logout } from "../services/authService";
 
 function batteryLevel(p) { return p >= 60 ? "high" : p >= 20 ? "mid" : "low"; }
 
 // One card per robot — each reads its OWN state (battery / status / ESP32 connection)
-function RobotCard({ robot: r, selected, onSelect, onOpen, index }) {
-  const { status, battery, connected } = useRobotState(r.id);
+function RobotCard({ robot: r, apiRobot, selected, onSelect, onOpen, index }) {
+  const local = useRobotState(r.id);
+  // ESP32 connected to this browser wins; otherwise use what the server knows (GET /api/admin/robots)
+  const live = local.connected ? local : apiRobot?.online ? apiRobot : null;
+  const { status, battery } = live || local;
+  const connected = !!live;
   const offline = !connected;
   const st = offline ? "offline" : status;
   const pct = battery ?? 0;
@@ -62,6 +67,7 @@ function RobotCard({ robot: r, selected, onSelect, onOpen, index }) {
 export default function Robots() {
   const navigate = useNavigate();
   const session = getSession();
+  const apiRobots = useApiRobots();
 
   const [selectedId, setSelectedId] = useState(ROBOTS[0].id);
   const selected = ROBOTS.find((r) => r.id === selectedId) || ROBOTS[0];
@@ -97,6 +103,7 @@ export default function Robots() {
             <RobotCard
               key={r.id}
               robot={r}
+              apiRobot={apiRobots[String(r.id)]}
               index={idx}
               selected={r.id === selected.id}
               onSelect={() => setSelectedId(r.id)}

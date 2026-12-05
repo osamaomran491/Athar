@@ -17,21 +17,28 @@ const SERIES = [
   { key: "guided", label: "Self-Guided" },
   { key: "robot", label: "Robot" },
 ];
-const RANGES = [7, 30];
+// "Upcoming" looks FORWARD (today + the next UPCOMING_DAYS - 1 days) to see future bookings
+const UPCOMING_DAYS = 30;
+const RANGES = [
+  { key: "7", label: "7 days", days: 7, upcoming: false },
+  { key: "30", label: "30 days", days: 30, upcoming: false },
+  { key: "upcoming", label: "Upcoming", days: UPCOMING_DAYS, upcoming: true },
+];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const H = 250;
 const PAD = { top: 14, right: 12, bottom: 30, left: 34 };
 
 const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 
-function buildDays(bookings, range) {
+function buildDays(bookings, { days: count, upcoming }) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const days = [];
   const index = {};
-  for (let i = range - 1; i >= 0; i--) {
+  for (let i = 0; i < count; i++) {
     const d = new Date(today);
-    d.setDate(today.getDate() - i);
+    // past ranges end today; "upcoming" starts today and goes forward
+    d.setDate(today.getDate() + (upcoming ? i : i - (count - 1)));
     const day = { date: d, label: `${MONTHS[d.getMonth()]} ${d.getDate()}`, regular: 0, guided: 0, robot: 0 };
     index[dayKey(d)] = day;
     days.push(day);
@@ -61,7 +68,8 @@ function niceTicks(max) {
 
 export default function BookingsChart({ bookings = [], className = "", style }) {
   const [tab, setTab] = useState("all");
-  const [range, setRange] = useState(7);
+  const [rangeKey, setRangeKey] = useState("7");
+  const range = RANGES.find((r) => r.key === rangeKey) || RANGES[0];
   const [hover, setHover] = useState(null);
   const [width, setWidth] = useState(640);
   const boxRef = useRef(null);
@@ -87,19 +95,19 @@ export default function BookingsChart({ bookings = [], className = "", style }) 
   const slot = plotW / days.length;
   const barW = Math.min(30, slot * 0.58);
   const y = (v) => PAD.top + plotH - (v / yMax) * plotH;
-  const labelEvery = range === 7 ? 1 : 5;
+  const labelEvery = range.days === 7 ? 1 : 5;
 
   return (
     <section className={`glass-card bchart ${className}`} style={style}>
       <header className="bchart__head">
         <div>
           <h2 className="bchart__title">Bookings Overview</h2>
-          <p className="bchart__sub">Last {range} days · {total} booking{total === 1 ? "" : "s"}</p>
+          <p className="bchart__sub">{range.upcoming ? `Next ${range.days} days` : `Last ${range.days} days`} · {total} booking{total === 1 ? "" : "s"}</p>
         </div>
         <div className="bchart__range" role="group" aria-label="Date range">
           {RANGES.map((r) => (
-            <button key={r} type="button" className={`bchart__chip ${range === r ? "is-on" : ""}`} onClick={() => setRange(r)}>
-              {r} days
+            <button key={r.key} type="button" className={`bchart__chip ${rangeKey === r.key ? "is-on" : ""}`} onClick={() => setRangeKey(r.key)}>
+              {r.label}
             </button>
           ))}
         </div>
@@ -164,7 +172,7 @@ export default function BookingsChart({ bookings = [], className = "", style }) 
             );
           })()}
         </svg>
-        {total === 0 && <p className="bchart__empty">No bookings in this period.</p>}
+        {total === 0 && <p className="bchart__empty">{range.upcoming ? "No upcoming bookings." : "No bookings in this period."}</p>}
       </div>
 
       <div className="bchart__tabs" role="tablist">

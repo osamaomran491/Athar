@@ -1,13 +1,17 @@
 import { useNavigate } from "react-router-dom";
 import { liveStatusLabels } from "../../data/robotsData";
 import { useRobotState } from "../../hooks/useRobotSim";
+import useApiRobots from "../../hooks/useApiRobots";
 
 // One row per robot — each row reads its OWN state; a robot that is not connected is Offline with no battery %
-function RobotRow({ robot, onOpen }) {
-  const { status, battery, connected } = useRobotState(robot.id);
-  const st = connected ? status : "offline";
-  const showPct = connected && battery != null;
-  const pct = showPct ? battery : 0;
+function RobotRow({ robot, apiRobot, onOpen }) {
+  const local = useRobotState(robot.id);
+  // ESP32 connected to this browser wins; otherwise use what the server knows (GET /api/admin/robots)
+  const live = local.connected ? local : apiRobot?.online ? apiRobot : null;
+  const connected = !!live;
+  const st = live ? live.status : "offline";
+  const showPct = connected && live.battery != null;
+  const pct = showPct ? live.battery : 0;
 
   return (
     <button className="robot-status-row" onClick={onOpen} type="button">
@@ -40,6 +44,7 @@ function RobotRow({ robot, onOpen }) {
 
 export default function RobotStatusCard({ robots, className = "", style }) {
   const navigate = useNavigate();
+  const apiRobots = useApiRobots();
 
   return (
     <section className={`glass-card robot-panel ${className}`} style={style}>
@@ -47,7 +52,7 @@ export default function RobotStatusCard({ robots, className = "", style }) {
 
       <div className="robot-list">
         {robots.map((robot) => (
-          <RobotRow key={robot.id} robot={robot} onOpen={() => navigate("/robots")} />
+          <RobotRow key={robot.id} robot={robot} apiRobot={apiRobots[String(robot.id)]} onOpen={() => navigate("/robots")} />
         ))}
       </div>
     </section>

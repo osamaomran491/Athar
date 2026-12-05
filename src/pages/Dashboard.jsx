@@ -7,6 +7,11 @@ import BookingsChart from "../components/dashboard/BookingsChart";
 import { robots, stats as defaultStats } from "../data/dashboardData";
 import { getSession, logout } from "../services/authService";
 import { fetchBookings, calculateDashboardStats } from "../services/bookingService";
+import { fetchAdminStats, mergeStats } from "../services/adminService";
+
+// true  = cards use GET /api/admin/stats (anything the API does not send falls back to the local calculation)
+// false = cards are calculated from the bookings list only
+const USE_API_STATS = true;
 
 // "Good Morning" / "Good Afternoon" / "Good Evening" depending on the hour
 function getGreeting() {
@@ -23,11 +28,13 @@ export default function Dashboard() {
   const [bookings, setBookings] = useState([]);
 
   const loadStats = useCallback(() => {
-    fetchBookings()
-      .then(({ list }) => {
-        setBookings(list);
-        const computed = calculateDashboardStats(list);
-        setStatsData(computed);
+    Promise.all([fetchBookings(), USE_API_STATS ? fetchAdminStats().catch(() => null) : null])
+      .then(([{ list }, apiStats]) => {
+        // cancelled / refunded bookings disappear from the dashboard (cards + chart)
+        const active = list.filter((b) => b.status !== "cancelled" && b.paymentStatus !== "refunded");
+        setBookings(active);
+        const computed = calculateDashboardStats(active);
+        setStatsData(mergeStats(computed, apiStats));
       })
       .catch(() => {
         // Fallback to default

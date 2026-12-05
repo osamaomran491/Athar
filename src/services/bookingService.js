@@ -3,7 +3,7 @@
 // Supports localStorage persistence so user actions (Accept, Reject, Edit, Cancel & Refund)
 // survive page refresh and dynamically sync with the Dashboard!
 import { getToken } from "./authService";
-import { combineDateAndTime, parseBookingDate } from "../utils/bookingFormat";
+import { combineDateAndTime, isDateOnly, parseBookingDate } from "../utils/bookingFormat";
 
 const API_URL = import.meta.env.VITE_API_URL;
 // Admin endpoint: returns ALL bookings (the old /api/bookings only returns the logged-in admin's own bookings).
@@ -11,7 +11,10 @@ const API_URL = import.meta.env.VITE_API_URL;
 const BOOKINGS_BASE = "/api/admin/bookings/";
 const LIST_PATH = BOOKINGS_BASE;
 const DETAILS_PATH = (id) => `${BOOKINGS_BASE}${encodeURIComponent(id)}/`;
-const UPDATE_PATH = (id) => `${BOOKINGS_BASE}${encodeURIComponent(id)}/`;
+// Per the API docs: PATCH /api/admin/bookings/{id}  → changes ONLY status, paymentStatus, paymentMethod
+const UPDATE_PATH = (id) => `/api/admin/bookings/${encodeURIComponent(id)}`;
+// PATCH /api/admin/bookings/{id}/cancel  { reason } → cancels, notifies the visitor
+const CANCEL_PATH = (id) => `/api/admin/bookings/${encodeURIComponent(id)}/cancel`;
 
 const BOOKINGS_STORAGE_KEY = "Athar_booking_overrides";
 
@@ -50,8 +53,22 @@ async function request(path, options = {}) {
     },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.message || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(data.message || data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
+}
+
+/** Same request, retried once WITH a trailing slash if the server answers 404 (the list endpoint needs the slash). */
+async function requestWithSlashFallback(path, options) {
+  try {
+    return await request(path, options);
+  } catch (err) {
+    if (err.status !== 404) throw err;
+    return request(`${path}/`, options);
+  }
 }
 
 /* ---------- Normalizing ---------- */
@@ -96,6 +113,7 @@ export function normalizeBooking(raw = {}, index = 0) {
 
   const tickets = Number(pick(raw, ["numPeople", "num_people", "tickets", "ticketCount", "ticket_count"])) || 1;
   const totalPrice = Number(pick(raw, ["totalPrice", "total_price", "price", "amount"])) || 0;
+  const status = normalizeStatus(pick(raw, ["bookingStatus", "booking_status", "status"]));
 
   return {
     id,
@@ -115,10 +133,11 @@ export function normalizeBooking(raw = {}, index = 0) {
     ),
     type: normalizeType(pick(raw, ["tourType", "tour_type", "type", "bookingType", "booking_type", "category", "ticketType.name"])),
     // `bookingStatus` is the real decision (pending / confirmed / cancelled); `status` (upcoming / completed) only says when the visit is
-    status: normalizeStatus(pick(raw, ["bookingStatus", "booking_status", "status"])),
+    status,
     tickets,
     totalPrice,
-    paymentStatus: pick(raw, ["paymentStatus", "payment_status"]) || "paid",
+    // a cancelled booking is always shown as refunded, even if the API sends no paymentStatus
+    paymentStatus: status === "cancelled" ? "refunded" : pick(raw, ["paymentStatus", "payment_status"]) || "paid",
     paymentMethod: normalizePaymentMethod(pick(raw, ["paymentMethod", "payment_method", "payment.method", "paymentType", "payment_type"])),
     museum: pick(raw, ["museum.name", "museumName", "museum_name"]) || "",
     raw,
@@ -171,7 +190,9 @@ export async function fetchBookings() {
   // Remove duplicates (same id returned on two pages) and order by database id, newest (highest id) first.
   const unique = [...new Map(normalized.map((b) => [String(b.id), b])).values()];
   unique.sort(compareIdDesc);
-  return { list: unique, demo: false };
+  // bookings whose time already passed get cancelled automatically (server + list)
+  const list = await autoCancelExpired(unique).catch(() => unique);
+  return { list, demo: false };
 }
 
 export async function fetchBookingById(id, { demo = false, fallback } = {}) {
@@ -183,7 +204,7 @@ export async function fetchBookingById(id, { demo = false, fallback } = {}) {
   }
 
   try {
-    const data = await request(DETAILS_PATH(id));
+    const data = await requestWithSlashFallback(`/api/admin/bookings/${encodeURIComponent(id)}`);
     const booking = normalizeBooking(data.booking || data.data || data);
     return ov ? { ...booking, ...ov, id } : { ...booking, id };
   } catch {
@@ -191,51 +212,91 @@ export async function fetchBookingById(id, { demo = false, fallback } = {}) {
   }
 }
 
-/** Update booking status (Accept / Reject / Cancel). */
-/** Our field names -> the backend's field names (what PATCH /api/admin/bookings/<id>/ receives). */
+/**
+ * What PATCH /api/admin/bookings/{id} accepts: ONLY status, paymentStatus and paymentMethod
+ * (any other field is ignored by the server). Confirmed = paid → sending status "confirmed" also sets paymentStatus.
+ */
 function toApiPayload(fields = {}) {
-  const rename = { status: "bookingStatus", tickets: "numPeople", phone: "contact" };
   const out = {};
-  for (const [key, value] of Object.entries(fields)) {
-    if (key === "date") {
-      const d = parseBookingDate(value);
-      if (d) {
-        const p = (n) => String(n).padStart(2, "0");
-        out.visitDate = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-        out.startTime = `${p(d.getHours())}:${p(d.getMinutes())}`;
-      }
-      continue;
-    }
-    // visitor name / email belong to the user account and the type to the ticket — not editable on a booking
-    if (key === "visitor" || key === "email" || key === "type") continue;
-    out[rename[key] || key] = value;
-  }
+  if (fields.status) out.status = fields.status;
+  if (fields.paymentStatus) out.paymentStatus = fields.paymentStatus;
+  if (fields.paymentMethod) out.paymentMethod = fields.paymentMethod;
   return out;
 }
 
 async function patchBooking(id, changes, demo) {
   if (!demo) {
     // throws if the server refuses → the page shows an error and nothing is changed locally
-    await request(UPDATE_PATH(id), { method: "PATCH", body: JSON.stringify(toApiPayload(changes)) });
+    await requestWithSlashFallback(UPDATE_PATH(id), { method: "PATCH", body: JSON.stringify(toApiPayload(changes)) });
   }
   // let the Dashboard reload (it re-reads the real data from the API)
   if (typeof window !== "undefined") window.dispatchEvent(new Event("athar_bookings_updated"));
 }
 
-export async function updateBookingStatus(id, newStatus, { demo = false } = {}) {
+/**
+ * Cancel through the real endpoint (saved in the database, visitor gets a notification).
+ * Throws if the server refuses (e.g. already cancelled / used) so the UI never shows a fake success.
+ */
+async function cancelBooking(id, reason, demo, { silent = false } = {}) {
+  if (!demo) {
+    await requestWithSlashFallback(CANCEL_PATH(id), {
+      method: "PATCH",
+      body: JSON.stringify({ reason: reason || "Cancelled by admin" }),
+    });
+  }
+  if (!silent && typeof window !== "undefined") window.dispatchEvent(new Event("athar_bookings_updated"));
+}
+
+/* ---------- Auto-cancel when the booking time has passed ---------- */
+// Only bookings nobody accepted (pending) are auto-cancelled: a confirmed booking whose time passed is a
+// finished visit, not a missed one. Add "confirmed" here if you want those cancelled too.
+const AUTO_CANCEL_STATUSES = ["pending"];
+const attemptedAutoCancel = new Set(); // one try per booking per page load (no request loops)
+
+function isExpired(booking, now = new Date()) {
+  const d = parseBookingDate(booking.date);
+  if (!d) return false;
+  // a booking with only a day (no time) expires when that day is over
+  if (isDateOnly(booking.date)) {
+    const endOfDay = new Date(d);
+    endOfDay.setHours(23, 59, 59, 999);
+    return endOfDay < now;
+  }
+  return d < now;
+}
+
+/** Cancels expired bookings on the server and returns the updated list. */
+async function autoCancelExpired(list) {
+  const now = new Date();
+  const expired = list.filter(
+    (b) => AUTO_CANCEL_STATUSES.includes(b.status) && isExpired(b, now) && !attemptedAutoCancel.has(String(b.id))
+  );
+  if (!expired.length) return list;
+  expired.forEach((b) => attemptedAutoCancel.add(String(b.id)));
+
+  const results = await Promise.allSettled(
+    expired.map((b) => cancelBooking(b.id, "Auto-cancelled: booking time has passed", false, { silent: true }))
+  );
+  const done = new Set(expired.filter((_, i) => results[i].status === "fulfilled").map((b) => String(b.id)));
+  if (!done.size) return list;
+  return list.map((b) => (done.has(String(b.id)) ? { ...b, status: "cancelled", paymentStatus: "refunded" } : b));
+}
+
+export async function updateBookingStatus(id, newStatus, { demo = false, reason } = {}) {
+  if (newStatus === "cancelled") {
+    await cancelBooking(id, reason, demo);
+    return { success: true, status: "cancelled", paymentStatus: "refunded" };
+  }
   const changes = { status: newStatus };
   if (newStatus === "confirmed") changes.paymentStatus = "paid";
-  else if (newStatus === "cancelled") changes.paymentStatus = "refunded";
-
   await patchBooking(id, changes, demo);
   return { success: true, ...changes };
 }
 
-/** Cancel a booking and mark as refunded. */
-export async function cancelAndRefundBooking(id, { demo = false } = {}) {
-  const changes = { status: "cancelled", paymentStatus: "refunded" };
-  await patchBooking(id, changes, demo);
-  return { success: true, ...changes };
+/** Cancel a booking and mark as refunded (real /cancel endpoint). */
+export async function cancelAndRefundBooking(id, { demo = false, reason } = {}) {
+  await cancelBooking(id, reason, demo);
+  return { success: true, status: "cancelled", paymentStatus: "refunded" };
 }
 
 /** Edit any details of a booking. */

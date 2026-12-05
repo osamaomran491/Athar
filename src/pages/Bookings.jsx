@@ -55,7 +55,7 @@ const COLUMNS = [
   { key: "paymentMethod", label: "Payment" },
   { key: "status", label: "Status" },
 ];
-const EMPTY_FILTERS = { name: "", type: "all", date: "", timeFrom: "", timeTo: "", status: "all" };
+const EMPTY_FILTERS = { id: "", type: "all", date: "", timeFrom: "", timeTo: "", status: "all" };
 const TYPE_OPTIONS = [
   { value: "all", label: "All types" },
   { value: "Regular", label: "Regular" },
@@ -70,10 +70,12 @@ const STATUS_OPTIONS = [
 ];
 const pad2 = (n) => String(n).padStart(2, "0");
 const countActiveFilters = (f) =>
-  [f.name.trim(), f.type !== "all", f.date, f.timeFrom || f.timeTo, f.status !== "all"].filter(Boolean).length;
+  [f.id.trim(), f.type !== "all", f.date, f.timeFrom || f.timeTo, f.status !== "all"].filter(Boolean).length;
 
 function matchesFilters(b, f) {
-  if (f.name.trim() && !String(b.visitor || "").trim().toLowerCase().startsWith(f.name.trim().toLowerCase())) return false;
+  // search by booking ID (exact match; a leading "#" is ignored)
+  const wanted = f.id.trim().replace(/^#/, "");
+  if (wanted && String(b.id).trim() !== wanted) return false;
   if (f.type !== "all" && b.type !== f.type) return false;
   if (f.status !== "all" && b.status !== f.status) return false;
   if (f.date || f.timeFrom || f.timeTo) {
@@ -171,6 +173,7 @@ function DetailsModal({
         paymentStatus: "refunded",
       };
       onUpdateBooking(updated);
+      setIsEditing(false);
       setActionMsg("Booking has been successfully cancelled and marked as refunded.");
     } catch (err) {
       alert("Failed to refund booking: " + err.message);
@@ -182,22 +185,16 @@ function DetailsModal({
   // Handle Save Edit Form
   const handleSaveEdit = async (e) => {
     e.preventDefault();
-    if (!booking) return;
+    if (!booking || booking.status === "cancelled") return; // cancelled bookings can't be edited
 
     setSaving(true);
     setActionMsg("");
     try {
+      // the API saves only these (confirmed = paid)
       const payload = {
-        visitor: editForm.visitor.trim(),
-        date: editForm.date ? new Date(editForm.date).toISOString() : booking.date,
-        type: editForm.type,
         status: editForm.status,
         paymentMethod: editForm.paymentMethod || null,
-        tickets: Number(editForm.tickets) || 1,
-        totalPrice: Number(editForm.totalPrice) || 0,
-        phone: editForm.phone.trim(),
-        email: editForm.email.trim(),
-        nationality: editForm.nationality.trim(),
+        ...(editForm.status === "confirmed" ? { paymentStatus: "paid" } : {}),
       };
       await updateBookingFields(booking.id, payload, { demo });
       const updated = { ...booking, ...payload };
@@ -261,13 +258,15 @@ function DetailsModal({
           <>
             {/* Action Bar inside View */}
             <div className="bk-modal__actions-bar">
-              <button
-                type="button"
-                className="bk-btn bk-btn--edit"
-                onClick={() => setIsEditing(true)}
-              >
-                ✎ Edit Details
-              </button>
+              {!isRefunded && (
+                <button
+                  type="button"
+                  className="bk-btn bk-btn--edit"
+                  onClick={() => setIsEditing(true)}
+                >
+                  ✎ Edit Details
+                </button>
+              )}
 
               {!isRefunded ? (
                 <button
@@ -307,51 +306,15 @@ function DetailsModal({
         )}
 
         {/* Edit Form Mode */}
-        {booking && isEditing && (
+        {booking && isEditing && !isRefunded && (
           <form className="bk-edit-form" onSubmit={handleSaveEdit}>
             <h3 className="bk-modal__sub" style={{ marginTop: "12px" }}>Edit Booking Details</h3>
             
+            <p className="bk-modal__note">
+              The server only saves the booking status and the payment method. Other details come from the visitor&apos;s account and can&apos;t be edited here.
+            </p>
+
             <div className="bk-form-grid">
-              <label className="bk-field">
-                <span>Visitor Name</span>
-                <input
-                  type="text"
-                  required
-                  value={editForm.visitor}
-                  onChange={(e) => setEditForm({ ...editForm, visitor: e.target.value })}
-                />
-              </label>
-
-              <label className="bk-field">
-                <span>Nationality</span>
-                <input
-                  type="text"
-                  value={editForm.nationality}
-                  onChange={(e) => setEditForm({ ...editForm, nationality: e.target.value })}
-                />
-              </label>
-
-              <label className="bk-field">
-                <span>Date &amp; Time</span>
-                <input
-                  type="datetime-local"
-                  value={editForm.date}
-                  onChange={(e) => setEditForm({ ...editForm, date: e.target.value })}
-                />
-              </label>
-
-              <label className="bk-field">
-                <span>Tour / Booking Type</span>
-                <select
-                  value={editForm.type}
-                  onChange={(e) => setEditForm({ ...editForm, type: e.target.value })}
-                >
-                  <option value="Regular">Regular</option>
-                  <option value="Self-Guided">Self-Guided</option>
-                  <option value="Robot Tour">Robot Tour</option>
-                </select>
-              </label>
-
               <label className="bk-field">
                 <span>Status</span>
                 <select
@@ -360,7 +323,6 @@ function DetailsModal({
                 >
                   <option value="confirmed">Confirmed</option>
                   <option value="pending">Pending</option>
-                  <option value="cancelled">Cancelled</option>
                 </select>
               </label>
 
@@ -375,45 +337,6 @@ function DetailsModal({
                     <option key={m.value} value={m.value}>{m.label}</option>
                   ))}
                 </select>
-              </label>
-
-              <label className="bk-field">
-                <span>Tickets Count</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="20"
-                  value={editForm.tickets}
-                  onChange={(e) => setEditForm({ ...editForm, tickets: e.target.value })}
-                />
-              </label>
-
-              <label className="bk-field">
-                <span>Total Price (EGP)</span>
-                <input
-                  type="number"
-                  min="0"
-                  value={editForm.totalPrice}
-                  onChange={(e) => setEditForm({ ...editForm, totalPrice: e.target.value })}
-                />
-              </label>
-
-              <label className="bk-field">
-                <span>Visitor Phone</span>
-                <input
-                  type="tel"
-                  value={editForm.phone}
-                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                />
-              </label>
-
-              <label className="bk-field">
-                <span>Visitor Email</span>
-                <input
-                  type="email"
-                  value={editForm.email}
-                  onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
-                />
               </label>
             </div>
 
@@ -481,8 +404,8 @@ function FilterMenu({ filters, onChange, onReset, total, shown }) {
       {open && (
         <div className="bk-filter__panel" role="dialog" aria-label="Filter bookings">
           <label className="bk-field">
-            <span>Name starts with</span>
-            <input type="text" placeholder="e.g. S or Sar" value={filters.name} onChange={set("name")} />
+            <span>Booking ID</span>
+            <input type="text" inputMode="numeric" placeholder="e.g. 102" value={filters.id} onChange={set("id")} />
           </label>
 
           <label className="bk-field">
@@ -589,7 +512,12 @@ export default function Bookings() {
     loadData();
     const handleStorageSync = () => loadData();
     window.addEventListener("athar_bookings_updated", handleStorageSync);
-    return () => window.removeEventListener("athar_bookings_updated", handleStorageSync);
+    // re-check every minute so bookings whose time passed get auto-cancelled while the page stays open
+    const timer = setInterval(loadData, 60000);
+    return () => {
+      window.removeEventListener("athar_bookings_updated", handleStorageSync);
+      clearInterval(timer);
+    };
   }, [loadData]);
 
   const rows = useMemo(() => {
@@ -639,7 +567,11 @@ export default function Bookings() {
     try {
       await updateBookingStatus(bookingId, newStatus, { demo });
       setBookings((prev) =>
-        prev.map((b) => (b.id === bookingId ? { ...b, status: newStatus } : b))
+        prev.map((b) =>
+          b.id === bookingId
+            ? { ...b, status: newStatus, ...(newStatus === "cancelled" ? { paymentStatus: "refunded" } : {}) }
+            : b
+        )
       );
     } catch (err) {
       alert(`Failed to update booking: ${err.message}`);
