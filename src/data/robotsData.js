@@ -76,3 +76,6 @@ export const POWER_MODES = {
   CRITICAL_RETURN: { label: "Critical · Returning to Charge", tone: "red" },
 };
 export const HARDWARE_MODES = { REAL_L298N: "Real Robot · L298N", WOKWI_SIM: "Wokwi Simulator" };
+
+// Highest motor speed (PWM, 0–255) the dashboard will ever send to a robot — manual drive, tests and tuning.
+export const MAX_SPEED = 120;

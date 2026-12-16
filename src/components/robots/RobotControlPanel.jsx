@@ -12,7 +12,7 @@ import {
   LuRefreshCw, LuGamepad2, LuWrench, LuCompass,
 } from "react-icons/lu";
 import { useRobotControl } from "../../hooks/useRobotSim";
-import { ROBOT_STATES, ROBOT_MODES, POWER_MODES, HARDWARE_MODES } from "../../data/robotsData";
+import { ROBOT_STATES, ROBOT_MODES, POWER_MODES, HARDWARE_MODES, MAX_SPEED } from "../../data/robotsData";
 
 const HEARTBEAT_MS = 200; // the robot stops by itself 600 ms after the last /api/manual (deadman)
 
@@ -35,9 +35,9 @@ const COMMANDS = [
 const TUNING_FIELDS = [
   { key: "kp", label: "Kp (response)", hint: "0 – 120", step: 0.5, float: true },
   { key: "kd", label: "Kd (damping)", hint: "0 – 120", step: 0.5, float: true },
-  { key: "normalSpeed", label: "Tour speed", hint: "60 – 255", step: 5 },
-  { key: "safeSpeed", label: "Power-saving speed", hint: "50 – 200", step: 5 },
-  { key: "turnSpeed", label: "Turning speed", hint: "60 – 255", step: 5 },
+  { key: "normalSpeed", label: "Tour speed", hint: `60 – ${MAX_SPEED}`, step: 5, max: MAX_SPEED },
+  { key: "safeSpeed", label: "Power-saving speed", hint: `50 – ${MAX_SPEED}`, step: 5, max: MAX_SPEED },
+  { key: "turnSpeed", label: "Turning speed", hint: `60 – ${MAX_SPEED}`, step: 5, max: MAX_SPEED },
   { key: "turn180Ms", label: "180° turn time (ms)", hint: "200 – 5000", step: 25 },
   { key: "obstacleStopCm", label: "Obstacle stop (cm)", hint: "5 – 100", step: 1, float: true },
 ];
@@ -50,7 +50,7 @@ const MOTOR_SELECTS = [
 const MOTOR_NUMBERS = [
   { key: "leftScale", label: "Left power (%)", hint: "50 – 100", min: 50, max: 100, step: 1 },
   { key: "rightScale", label: "Right power (%)", hint: "50 – 100", min: 50, max: 100, step: 1 },
-  { key: "minPwm", label: "Minimum PWM", hint: "0 – 150", min: 0, max: 150, step: 5 },
+  { key: "minPwm", label: "Minimum PWM", hint: `0 – ${MAX_SPEED}`, min: 0, max: MAX_SPEED, step: 5 },
 ];
 const TABS = [
   { key: "tuning", label: "Live Tuning", icon: LuGauge },
@@ -59,15 +59,19 @@ const TABS = [
   { key: "raw", label: "Raw Data", icon: LuCode },
 ];
 
-const TUNING_DEFAULTS = { kp: 28, kd: 14, normalSpeed: 190, safeSpeed: 120, turnSpeed: 150, turn180Ms: 1200, obstacleStopCm: 20, irBlackIsHigh: true };
+const TUNING_DEFAULTS = { kp: 28, kd: 14, normalSpeed: MAX_SPEED, safeSpeed: 90, turnSpeed: 110, turn180Ms: 1200, obstacleStopCm: 20, irBlackIsHigh: true };
 const MOTOR_DEFAULTS = { invertLeft: false, invertRight: false, swapSides: false, brakeOnStop: false, leftScale: 100, rightScale: 100, minPwm: 0 };
 
-const pickTuning = (t = {}) => Object.fromEntries(Object.entries(TUNING_DEFAULTS).map(([k, v]) => [k, t[k] ?? v]));
+const SPEED_KEYS = ["normalSpeed", "safeSpeed", "turnSpeed"];
+const pickTuning = (t = {}) => Object.fromEntries(Object.entries(TUNING_DEFAULTS).map(([k, v]) => {
+  const val = t[k] ?? v;
+  return [k, SPEED_KEYS.includes(k) ? Math.min(Number(val) || 0, MAX_SPEED) : val]; // robot may still hold a faster value
+}));
 const pickMotor = (m = {}) => ({
   invertLeft: !!m.invertLeft, invertRight: !!m.invertRight, swapSides: !!m.swapSides, brakeOnStop: !!m.brakeOnStop,
-  leftScale: m.leftScale ?? 100, rightScale: m.rightScale ?? 100, minPwm: m.minPwm ?? 0,
+  leftScale: m.leftScale ?? 100, rightScale: m.rightScale ?? 100, minPwm: Math.min(m.minPwm ?? 0, MAX_SPEED),
 });
-const clampPwm = (v) => Math.max(-255, Math.min(255, parseInt(v, 10) || 0));
+const clampPwm = (v) => Math.max(-MAX_SPEED, Math.min(MAX_SPEED, parseInt(v, 10) || 0));
 
 // ─── small building blocks ──────────────────────────────────────────
 function Card({ icon: Icon, title, aside, className = "", children }) {
@@ -189,12 +193,12 @@ export default function RobotControlPanel({ robotId }) {
   const [motorLog, setMotorLog] = useState({ text: "Fix motor directions and balance without re-flashing.", ok: true });
 
   // manual drive
-  const [speed, setSpeed] = useState(170);
+  const [speed, setSpeed] = useState(100);
   const speedRef = useRef(speed);
   speedRef.current = speed;
   const sp = (k) => () => k * speedRef.current;
   const [customL, setCustomL] = useState(0);
-  const [customR, setCustomR] = useState(-200);
+  const [customR, setCustomR] = useState(-100);
   const hold = useHoldDrive(drive, !off, setDriveLog);
 
   // forms: filled from the robot the first time it answers (and on "Reload from robot")
@@ -241,6 +245,8 @@ export default function RobotControlPanel({ robotId }) {
       const v = float ? parseFloat(tuning[key]) : parseInt(tuning[key], 10);
       if (Number.isFinite(v)) payload[key] = v;
     });
+    SPEED_KEYS.forEach((k) => { if (payload[k] != null) payload[k] = Math.max(0, Math.min(MAX_SPEED, payload[k])); });
+    setTuning((t) => ({ ...t, ...Object.fromEntries(SPEED_KEYS.filter((k) => payload[k] != null).map((k) => [k, payload[k]])) }));
     setTuneLog({ text: "Updating…", ok: true });
     const res = await tune(payload);
     setTuneLog(res.ok
@@ -253,9 +259,10 @@ export default function RobotControlPanel({ robotId }) {
       ...motor,
       leftScale: parseInt(motor.leftScale, 10) || 100,
       rightScale: parseInt(motor.rightScale, 10) || 100,
-      minPwm: parseInt(motor.minPwm, 10) || 0,
+      minPwm: Math.max(0, Math.min(MAX_SPEED, parseInt(motor.minPwm, 10) || 0)),
       save,
     };
+    setMotor((mm) => ({ ...mm, minPwm: payload.minPwm }));
     setMotorLog({ text: "Updating…", ok: true });
     const res = await motorConfig(payload);
     setMotorLog(res.ok
@@ -354,8 +361,8 @@ export default function RobotControlPanel({ robotId }) {
             </div>
 
             <div className="rcp-drive__side">
-              <Field label="Speed" hint={`${speed} / 255`}>
-                <input type="range" className="rcp-range" min="60" max="255" step="5" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} />
+              <Field label="Speed" hint={`${speed} / ${MAX_SPEED}`}>
+                <input type="range" className="rcp-range" min="60" max={MAX_SPEED} step="5" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} />
               </Field>
               <p className="rcp-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive · <kbd>Space</kbd> to stop</p>
               <div className="rcp-row">
@@ -408,7 +415,7 @@ export default function RobotControlPanel({ robotId }) {
             <div className="rcp-form">
               {TUNING_FIELDS.map((f) => (
                 <Field key={f.key} label={f.label} hint={f.hint}>
-                  <input className="rcp-input" type="number" step={f.step} value={tuning[f.key]}
+                  <input className="rcp-input" type="number" step={f.step} max={f.max} value={tuning[f.key]}
                     onChange={(e) => setTuning({ ...tuning, [f.key]: e.target.value })} />
                 </Field>
               ))}
@@ -465,13 +472,13 @@ export default function RobotControlPanel({ robotId }) {
               <HoldButton id="rf" hold={hold} l={0} r={sp(1)} disabled={off} className="rcp-btn rcp-btn--outline" title="Right wheel forward">Right · Forward</HoldButton>
               <HoldButton id="rb" hold={hold} l={0} r={sp(-1)} disabled={off} className="rcp-btn rcp-btn--outline" title="Right wheel backward">Right · Backward</HoldButton>
             </div>
-            <p className="rcp-hint" style={{ marginTop: 22 }}>Custom test: any PWM per side (−255 to 255).</p>
+            <p className="rcp-hint" style={{ marginTop: 22 }}>Custom test: any PWM per side (−{MAX_SPEED} to {MAX_SPEED}).</p>
             <div className="rcp-form rcp-form--custom">
               <Field label="Left PWM">
-                <input className="rcp-input" type="number" min="-255" max="255" step="5" value={customL} onChange={(e) => setCustomL(e.target.value)} />
+                <input className="rcp-input" type="number" min={-MAX_SPEED} max={MAX_SPEED} step="5" value={customL} onChange={(e) => setCustomL(e.target.value)} />
               </Field>
               <Field label="Right PWM">
-                <input className="rcp-input" type="number" min="-255" max="255" step="5" value={customR} onChange={(e) => setCustomR(e.target.value)} />
+                <input className="rcp-input" type="number" min={-MAX_SPEED} max={MAX_SPEED} step="5" value={customR} onChange={(e) => setCustomR(e.target.value)} />
               </Field>
               <HoldButton id="custom" hold={hold} l={() => clampPwm(customL)} r={() => clampPwm(customR)} disabled={off}
                 className="rcp-btn rcp-btn--primary" title="Hold to run the custom test">Hold to Run</HoldButton>

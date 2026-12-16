@@ -12,7 +12,10 @@
 // line, and crawls back to the dock while returning). If the firmware later sends `progress` (0 = dock … 1 = end
 // of track) or `x`/`y` in the telemetry, the exact value is used automatically.
 import AtharRobotAPI from "../services/api_endpoints";
-import { ROUTE, ROBOTS, STOPS } from "./robotsData";
+import { ROUTE, ROBOTS, STOPS, MAX_SPEED } from "./robotsData";
+
+// every speed sent to the robot is kept within ±MAX_SPEED
+const capSpeed = (v) => Math.max(-MAX_SPEED, Math.min(MAX_SPEED, Math.round(Number(v) || 0)));
 
 const POLL_MS = 400; // telemetry refresh while connected
 const RECONNECT = 2000; // ms between attempts while the robot is not answering
@@ -270,7 +273,7 @@ function createRobotStore({ apiUrl }) {
       try {
         // after an emergency stop the robot refuses manual driving → switch it to MANUAL first
         if (telemetry.state === "E_STOP") await api.sendCommand("MANUAL").catch(() => {});
-        await api.driveManual(left, right);
+        await api.driveManual(capSpeed(left), capSpeed(right));
         return { ok: true };
       } catch (e) {
         return { ok: false, error: e.message };
@@ -296,13 +299,17 @@ function createRobotStore({ apiUrl }) {
     // POST /api/tuning
     async tune(params) {
       if (!api || !telemetry.connected) return { ok: false, error: "Robot is offline" };
-      try { const data = await api.updateTuning(params); return { ok: data.ok !== false, data, error: data.error }; }
+      const capped = { ...params };
+      ["normalSpeed", "safeSpeed", "turnSpeed"].forEach((k) => { if (capped[k] != null) capped[k] = Math.max(0, capSpeed(capped[k])); });
+      try { const data = await api.updateTuning(capped); return { ok: data.ok !== false, data, error: data.error }; }
       catch (e) { return { ok: false, error: e.message }; }
     },
     // POST /api/motor-config
     async motorConfig(params) {
       if (!api || !telemetry.connected) return { ok: false, error: "Robot is offline" };
-      try { const data = await api.updateMotorConfig(params); return { ok: data.ok !== false, data, error: data.error }; }
+      const cfg = { ...params };
+      if (cfg.minPwm != null) cfg.minPwm = Math.max(0, capSpeed(cfg.minPwm));
+      try { const data = await api.updateMotorConfig(cfg); return { ok: data.ok !== false, data, error: data.error }; }
       catch (e) { return { ok: false, error: e.message }; }
     },
     apiUrl,
