@@ -7,10 +7,13 @@
 // • Commands:  Pause → E_STOP · Play → RESUME · Send to Charging → RETURN_CHARGE   (POST /api/command)
 // • Robots never affect each other: each one has its own URL, state and map marker.
 //
-// POSITION: /api/telemetry has no x/y, so the map marker is an ESTIMATE from the robot state + the number of
-// artifacts it has stopped at (it sits at that artifact's stop, crawls toward the next one while following the
-// line, and crawls back to the dock while returning). If the firmware later sends `progress` (0 = dock … 1 = end
-// of track) or `x`/`y` in the telemetry, the exact value is used automatically.
+// POSITION: /api/telemetry has no x/y or heading, so the map marker is an ESTIMATE:
+//   • on the line  → moves along the route at the real motor speed; the IR array shifts it left / right of the line
+//   • off the line / manual drive → dead reckoning from the left / right motor speeds (drifts with time)
+//   • at an artifact or on the dock → snaps to that known point, which cancels the drift
+// Leaving the path is NOT a guess: it is reported when all 5 IR sensors stop seeing the line during a tour.
+// If the firmware later sends `progress` (0 = dock … 1 = end of track), or `x` / `y` (map units) and `heading`
+// (degrees clockwise, 0 = map right), the exact value is used automatically.
 import AtharRobotAPI from "../services/api_endpoints";
 import { ROUTE, ROBOTS, STOPS, MAX_SPEED } from "./robotsData";
 
@@ -20,13 +23,19 @@ const capSpeed = (v) => Math.max(-MAX_SPEED, Math.min(MAX_SPEED, Math.round(Numb
 const POLL_MS = 400; // telemetry refresh while connected
 const RECONNECT = 2000; // ms between attempts while the robot is not answering
 const OFFLINE_AFTER = 3; // failed polls in a row before the robot is shown as Offline
-const CRAWL = 0.02; // estimated speed along the track (fraction of the track per second) — tune to the real robot
+const CRAWL = 0.02; // track covered per second at MAX_SPEED (fraction of the track) — tune to the real robot
+const DEADMAN = 600; // ms the robot keeps moving after the last manual command
+const LOST_AFTER = 800; // ms without seeing the line before "left the path" is reported
+const OFF_TRACK = 60; // map units away from the route that count as off the path (manual drive / exact x,y)
+const LATERAL = 9; // map units per IR sensor step, exaggerated so a small drift is visible
+const TRAIL_POINTS = 400; // how much of the travelled path stays drawn
 
 // ─── Track geometry (turns "progress" into an x/y point and back) ───
 const pts = ROUTE;
 const cum = [0];
 for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
 export const LENGTH = cum[cum.length - 1];
+const UNITS_PER_PWM = (CRAWL * LENGTH) / MAX_SPEED; // map units per second for 1 PWM
 
 export function pointAt(s) {
   const d = Math.max(0, Math.min(LENGTH, s));
@@ -37,8 +46,8 @@ export function pointAt(s) {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 }
 
-// where a point sits along the track (0…1)
-function progressOf(p) {
+// nearest point of the track: p = where along it (0…1), d = how far away (map units)
+function nearestOnTrack(p) {
   let best = { d: Infinity, s: 0 };
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];
@@ -48,7 +57,15 @@ function progressOf(p) {
     const d = Math.hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t));
     if (d < best.d) best = { d, s: cum[i - 1] + Math.sqrt(len2) * t };
   }
-  return best.s / LENGTH;
+  return { p: best.s / LENGTH, d: best.d };
+}
+const progressOf = (p) => nearestOnTrack(p).p;
+
+// direction of the track (radians, clockwise on screen) when walking away from the dock
+function trackAngle(s) {
+  let i = 1;
+  while (i < cum.length - 1 && cum[i] <= s) i++;
+  return Math.atan2(pts[i].y - pts[i - 1].y, pts[i].x - pts[i - 1].x);
 }
 const STOP_P = STOPS.map(progressOf).sort((a, b) => a - b); // artifact stops in the order the robot meets them
 const ANCHORS = [0, ...STOP_P]; // ANCHORS[k] = position after k artifacts
@@ -70,11 +87,13 @@ const STATE_TO_STATUS = {
   MANUAL: "paused",
 };
 const AT_ARTIFACT = new Set(["STOP_ARTIFACT", "TURN_AUDIENCE", "EXPLAINING", "WAITING_QA"]);
-const RETURNING = new Set(["RETURN_UTURN", "RETURNING_START"]);
+const FACING_BACK = new Set(["TURN_AUDIENCE", "EXPLAINING", "WAITING_QA", "RETURN_UTURN", "RETURNING_START", "CHARGING"]);
+const TRACKED = new Set(["FOLLOWING", "TURN_BACK", "CLEAR_LINE", "RETURN_UTURN", "RETURNING_START", "CHARGING", ...AT_ARTIFACT]);
 
 const EMPTY_TELEMETRY = {
   voltage: 0, current: 0, power: 0, charging: false, connected: false,
   state: "", mode: "", powerMode: "", distanceCm: 0, artifacts: 0,
+  alert: null, // null · "lost" (line not seen) · "off" (away from the route) · "blocked" (obstacle ahead)
 };
 
 function createRobotStore({ apiUrl }) {
@@ -89,6 +108,21 @@ function createRobotStore({ apiUrl }) {
   let est = 0; // estimated position along the track (0…1)
   let current = pointAt(0);
   let target = pointAt(0);
+  let heading = trackAngle(0); // where the robot faces (radians, clockwise on screen)
+  let shownHeading = heading;
+  let shownS = 0; // position along the route being drawn (eases toward est, so it follows the corners)
+  let lateral = 0;
+  let backwards = false;
+  let free = false; // true = not on the line → dead reckoning
+  let exact = false; // true = the firmware sent x / y
+  let synced = false; // first telemetry since connecting was handled
+  let wheels = { l: 0, r: 0, until: 0 };
+  let lastStep = performance.now();
+  let localDriveAt = -Infinity;
+  let driveSeq = 0;
+  let turnPwm = 110, turnSec = 1.2;
+  let lostSince = 0;
+  let trail = []; // travelled path [{x, y}]
 
   const listeners = new Set();
   const frameListeners = new Set();
@@ -129,27 +163,131 @@ function createRobotStore({ apiUrl }) {
     }
   }
 
-  function updatePosition(data, dt) {
-    // exact position, if the firmware ever sends it
-    if (data.progress != null && Number.isFinite(Number(data.progress))) {
-      est = Math.max(0, Math.min(1, Number(data.progress)));
-      target = pointAt(est * LENGTH);
-      return;
+  // PWM of each side from the telemetry. signed = use the IN1 / IN2 pins to tell forward from backward.
+  function wheelsOf(data, signed) {
+    const m = data.motor;
+    if (!m || m.leftPwm == null || m.rightPwm == null) {
+      const v = Number(data.speed);
+      const pwm = Number.isFinite(v) ? Math.abs(v) : MAX_SPEED;
+      return { l: pwm, r: pwm };
     }
-    if (data.x != null && data.y != null && Number.isFinite(Number(data.x)) && Number.isFinite(Number(data.y))) {
-      target = { x: Number(data.x), y: Number(data.y) };
-      return;
-    }
-    // otherwise estimate it
+    const side = (pwm, in1, in2, inverted) => {
+      const v = Math.abs(Number(pwm) || 0);
+      if (!signed) return v;
+      if (!!in1 === !!in2) return 0; // coast / brake
+      return (!!in1 !== !!inverted ? 1 : -1) * v;
+    };
+    return {
+      l: side(m.leftPwm, m.leftIn1, m.leftIn2, m.invertLeft),
+      r: side(m.rightPwm, m.rightIn1, m.rightIn2, m.invertRight),
+    };
+  }
+
+  // dead reckoning: advance the pose with the last known wheel speeds
+  function stepPose(now) {
+    const dt = Math.max(0, Math.min(now, wheels.until) - lastStep) / 1000;
+    lastStep = now;
+    if (!free || !dt) return;
+    const { l, r } = wheels;
+    heading += ((l - r) / 2 / turnPwm) * (Math.PI / turnSec) * dt;
+    const dist = ((l + r) / 2) * UNITS_PER_PWM * dt;
+    target = {
+      x: Math.max(30, Math.min(1315, target.x + Math.cos(heading) * dist)),
+      y: Math.max(30, Math.min(866, target.y + Math.sin(heading) * dist)),
+    };
+  }
+
+  function updatePosition(data, dt, now) {
+    stepPose(now);
+    const state = data.state;
+    const t = data.tuning || {};
+    turnPwm = Number(t.turnSpeed) || 110;
+    turnSec = (Number(t.turn180Ms) || 1200) / 1000;
+    const limit = Number(t.obstacleStopCm) || 20;
+    const onTour = state === "FOLLOWING" || state === "RETURNING_START";
+    const blocked = onTour && telemetry.distanceCm > 0 && telemetry.distanceCm < limit;
+    const first = !synced;
+    synced = true;
     const k = Math.max(0, Math.min(STOP_P.length, Number(data.artifacts) || 0));
-    if (data.state === "CHARGING") est = 0;
-    else if (AT_ARTIFACT.has(data.state) && k > 0) est = ANCHORS[k];
-    else if (RETURNING.has(data.state)) est = Math.max(0, est - CRAWL * dt);
-    else if (data.state === "FOLLOWING" || data.state === "TURN_BACK" || data.state === "CLEAR_LINE") {
-      const next = k < STOP_P.length ? STOP_P[k] - 0.01 : 1;
-      est = Math.min(Math.max(est, ANCHORS[k]) + CRAWL * dt, next);
+    if (first) est = state === "CHARGING" ? 0 : ANCHORS[k];
+
+    const finish = (alert) => {
+      telemetry.alert = alert;
+      if (first) { shownS = est * LENGTH; current = { ...target }; shownHeading = heading; trail = []; }
+    };
+    const offTrack = () => (nearestOnTrack(target).d > OFF_TRACK ? "off" : null);
+    const isNum = (v) => v != null && v !== "" && Number.isFinite(Number(v));
+
+    // exact position, if the firmware ever sends it
+    if (isNum(data.x) && isNum(data.y)) {
+      const next = { x: Number(data.x), y: Number(data.y) };
+      if (isNum(data.heading)) heading = (Number(data.heading) * Math.PI) / 180;
+      else if (!first && Math.hypot(next.x - target.x, next.y - target.y) > 2) heading = Math.atan2(next.y - target.y, next.x - target.x);
+      exact = true;
+      free = false;
+      target = next;
+      est = progressOf(next);
+      return finish(offTrack() || (blocked ? "blocked" : null));
     }
-    target = pointAt(est * LENGTH);
+    exact = false;
+
+    const drivenHere = now - localDriveAt < DEADMAN; // telemetry may be one poll behind the D-pad
+    if (state === "MANUAL" || drivenHere) {
+      if (first) { target = pointAt(est * LENGTH); heading = trackAngle(est * LENGTH); }
+      free = true;
+      // driven from another device → read the motor pins instead of our own commands
+      if (now - localDriveAt > 1500) wheels = { ...wheelsOf(data, true), until: now + DEADMAN };
+      return finish(offTrack());
+    }
+
+    // line lost: no IR sensor sees the line while the robot should be following it
+    const ir = Array.isArray(data.ir) ? data.ir.slice(0, 5).map(Number) : null;
+    const seen = ir ? ir.filter((v) => v === 1).length : 1;
+    if (onTour && !seen) {
+      if (!lostSince) lostSince = now;
+      if (first) { target = pointAt(est * LENGTH); heading = trackAngle(est * LENGTH) + (state === "RETURNING_START" ? Math.PI : 0); }
+      free = true;
+      wheels = { ...wheelsOf(data, false), until: now + DEADMAN };
+      return finish(now - lostSince >= LOST_AFTER ? "lost" : telemetry.alert);
+    }
+    lostSince = 0;
+
+    // stopped where it is (emergency stop, dead battery, unknown state) → keep the last pose
+    if (!TRACKED.has(state)) {
+      wheels = { l: 0, r: 0, until: 0 };
+      if (first) { target = pointAt(est * LENGTH); heading = trackAngle(est * LENGTH); }
+      return finish(free ? offTrack() : null);
+    }
+
+    // on the line
+    if (free) { est = progressOf(target); shownS = est * LENGTH; free = false; }
+    const w = wheelsOf(data, false);
+    const advance = (((w.l + w.r) / 2) * UNITS_PER_PWM * dt) / LENGTH; // 0 while the motors are off
+    if (isNum(data.progress)) est = Math.max(0, Math.min(1, Number(data.progress)));
+    else if (state === "CHARGING") est = 0;
+    else if (AT_ARTIFACT.has(state) && k > 0) est = ANCHORS[k];
+    else if (state === "RETURNING_START") est = Math.max(0, est - advance);
+    else if (state === "FOLLOWING" || state === "CLEAR_LINE") {
+      const next = k < STOP_P.length ? STOP_P[k] - 0.01 : 1;
+      est = Math.min(Math.max(est, ANCHORS[k]) + advance, next);
+    }
+
+    // it turns 180° to face the visitors, and again to continue; on the way back it faces the dock
+    backwards = FACING_BACK.has(state);
+    // which side of the line it is on: line under the left sensors → the robot is to the right of it
+    const side = onTour && ir && seen < 5 ? ir.reduce((sum, v, i) => sum + (v === 1 ? 2 - i : 0), 0) / seen : 0;
+    lateral = side * LATERAL * (backwards ? -1 : 1);
+    if (first) shownS = est * LENGTH;
+    followTrack();
+    finish(blocked ? "blocked" : null);
+  }
+
+  // pose on the route at shownS, shifted sideways by the IR reading
+  function followTrack() {
+    const a = trackAngle(shownS);
+    const p = pointAt(shownS);
+    heading = a + (backwards ? Math.PI : 0);
+    target = { x: p.x - Math.sin(a) * lateral, y: p.y + Math.cos(a) * lateral };
   }
 
   function handleTelemetry(data, latency) {
@@ -178,7 +316,7 @@ function createRobotStore({ apiUrl }) {
     robot.status = status;
     if (status === "charging") robot.toCharge = false;
 
-    updatePosition(data, dt);
+    updatePosition(data, dt, now);
 
     // the dashboard also sends the robot to charge once the battery drops to <= 10%
     if (b.percent != null) {
@@ -206,6 +344,12 @@ function createRobotStore({ apiUrl }) {
     est = 0;
     lastPoll = 0;
     current = target = pointAt(0);
+    heading = shownHeading = trackAngle(0);
+    shownS = lateral = lostSince = 0;
+    free = exact = synced = backwards = false;
+    wheels = { l: 0, r: 0, until: 0 };
+    localDriveAt = -Infinity;
+    trail = [];
     publish();
     publishTelemetry();
   }
@@ -225,6 +369,8 @@ function createRobotStore({ apiUrl }) {
     }
   }
 
+  const pose = () => ({ x: current.x, y: current.y, heading: (shownHeading * 180) / Math.PI, trail });
+
   function start() {
     if (started || typeof window === "undefined") return;
     started = true;
@@ -236,12 +382,23 @@ function createRobotStore({ apiUrl }) {
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
       const k = Math.min(1, dt * 6);
+      stepPose(now);
+      if (synced && !free && !exact && TRACKED.has(telemetry.state)) {
+        shownS += (est * LENGTH - shownS) * Math.min(1, dt * 3);
+        followTrack();
+      }
       const dx = target.x - current.x;
       const dy = target.y - current.y;
       if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
         current = { x: current.x + dx * k, y: current.y + dy * k };
       }
-      frameListeners.forEach((f) => f(current));
+      const turn = Math.atan2(Math.sin(heading - shownHeading), Math.cos(heading - shownHeading)); // shortest way round
+      shownHeading += turn * Math.min(1, dt * 5);
+      const tip = trail[trail.length - 1];
+      if (synced && (!tip || Math.hypot(tip.x - current.x, tip.y - current.y) > 5)) {
+        trail = [...trail.slice(1 - TRAIL_POINTS), { x: current.x, y: current.y }];
+      }
+      frameListeners.forEach((f) => f(pose()));
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
@@ -250,7 +407,7 @@ function createRobotStore({ apiUrl }) {
   return {
     subscribe(l) { start(); listeners.add(l); return () => listeners.delete(l); },
     getSnapshot: () => snapshot,
-    onFrame(f) { start(); frameListeners.add(f); f(current); return () => frameListeners.delete(f); },
+    onFrame(f) { start(); frameListeners.add(f); f(pose()); return () => frameListeners.delete(f); },
     subscribeTelemetry(l) { start(); telemetryListeners.add(l); return () => telemetryListeners.delete(l); },
     getTelemetrySnapshot: () => telemetrySnapshot,
 
@@ -273,7 +430,17 @@ function createRobotStore({ apiUrl }) {
       try {
         // after an emergency stop the robot refuses manual driving → switch it to MANUAL first
         if (telemetry.state === "E_STOP") await api.sendCommand("MANUAL").catch(() => {});
-        await api.driveManual(capSpeed(left), capSpeed(right));
+        const l = capSpeed(left), r = capSpeed(right);
+        const seq = ++driveSeq;
+        await api.driveManual(l, r);
+        if (seq === driveSeq) {
+          // the robot accepted it → move the marker the same way
+          const now = performance.now();
+          stepPose(now);
+          free = true;
+          localDriveAt = now;
+          wheels = { l, r, until: now + DEADMAN };
+        }
         return { ok: true };
       } catch (e) {
         return { ok: false, error: e.message };

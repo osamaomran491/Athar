@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import { LuMapPin } from "react-icons/lu";
+import { LuMapPin, LuTriangleAlert } from "react-icons/lu";
 import DashboardLayout from "../components/layout/DashboardLayout";
 import RobotMap from "../components/robots/RobotMap";
 import { StatusCheckIcon, BatteryBoltIcon, PauseCircleIcon, BoltCircleIcon, PlayCircleIcon } from "../components/robots/RobotIcons";
@@ -8,6 +8,12 @@ import { ROBOTS, liveStatusLabels } from "../data/robotsData";
 import useRobotSim, { useRobotState } from "../hooks/useRobotSim";
 import useApiRobots from "../hooks/useApiRobots";
 import { getSession, logout } from "../services/authService";
+
+const MAP_ALERTS = {
+  lost: "Robot left its path: the line sensors can't see the line.",
+  off: "Robot is away from its path.",
+  blocked: "Something is blocking the robot's path.",
+};
 
 function batteryLevel(p) { return p >= 60 ? "high" : p >= 20 ? "mid" : "low"; }
 
@@ -118,9 +124,10 @@ export default function Robots() {
   const [selectedId, setSelectedId] = useState(ROBOTS[0].id);
   const selected = ROBOTS.find((r) => r.id === selectedId) || ROBOTS[0];
   // live state + controls + map marker of the SELECTED robot only
-  const { status, markerRef, pause, play, charge, drive, connected } = useRobotSim(selected.id);
+  const { status, telemetry, markerRef, headingRef, trailRef, pause, play, charge, drive, connected } = useRobotSim(selected.id);
   const [driveMsg, setDriveMsg] = useState("");
   const selOffline = !connected;
+  const alert = selOffline ? null : telemetry.alert;
 
   if (!session) return <Navigate to="/login" replace />;
 
@@ -163,9 +170,15 @@ export default function Robots() {
               <LuMapPin className="rlc-live__pin" /> Live Location
               <span className={`rlc-live__tag rlc-live__tag--${selOffline ? "offline" : status}`}>{selOffline ? liveStatusLabels.offline : liveStatusLabels[status]}</span>
             </h2>
+            {alert && (
+              <p className={`rlc-live__alert rlc-live__alert--${alert}`} role="alert">
+                <LuTriangleAlert /> {MAP_ALERTS[alert]}
+              </p>
+            )}
             <div className="rlc-live__map">
-              <RobotMap markerRef={markerRef} status={selOffline ? "offline" : status} hideRobot={selOffline} />
+              <RobotMap markerRef={markerRef} headingRef={headingRef} trailRef={trailRef} status={selOffline ? "offline" : status} alert={alert} hideRobot={selOffline} />
             </div>
+            <p className="rlc-live__note">Estimated position from the robot's motors and line sensors. The beam shows where it is facing.</p>
           </section>
 
           <section className="rlc-controls rlc-panel reveal" style={{ "--i": 3 }}>

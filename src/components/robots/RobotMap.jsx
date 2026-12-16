@@ -12,14 +12,18 @@ function Ankh({ x, y, s = 1 }) {
   );
 }
 
-export default function RobotMap({ markerRef, status, hideRobot = false }) {
+export default function RobotMap({ markerRef, headingRef, trailRef, status, alert = null, hideRobot = false }) {
   return (
-    <svg className={`rmap rmap--${status}`} viewBox="0 0 1345 896" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live robot location map">
+    <svg className={`rmap rmap--${status} ${alert ? `rmap--alert rmap--${alert}` : ""}`} viewBox="0 0 1345 896" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live robot location map">
       <defs>
         <pattern id="rmSand" width="24" height="24" patternUnits="userSpaceOnUse">
           <rect width="24" height="24" fill="var(--m-sand)" />
           <path d="M0 12 H24 M12 0 V24" stroke="var(--m-grid)" strokeWidth="1" />
         </pattern>
+        <radialGradient id="rmBeam" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="150">
+          <stop offset="0" stopColor="var(--rm-robot)" stopOpacity=".75" />
+          <stop offset="1" stopColor="var(--rm-robot)" stopOpacity="0" />
+        </radialGradient>
       </defs>
       <rect x="4" y="4" width="1337" height="888" rx="10" fill="url(#rmSand)" stroke="var(--m-gold)" strokeWidth="8" />
       <rect x="22" y="22" width="1301" height="852" rx="6" fill="none" stroke="var(--m-gold)" strokeWidth="2" strokeDasharray="14 8" opacity=".6" />
@@ -52,6 +56,9 @@ export default function RobotMap({ markerRef, status, hideRobot = false }) {
       {/* robot route */}
       <path d={routeD} fill="none" stroke="var(--m-gold)" strokeWidth="4" strokeDasharray="4 14" strokeLinecap="round" opacity=".7" />
 
+      {/* the path the robot really travelled */}
+      <polyline ref={trailRef} className="rmap__trail" style={hideRobot ? { display: "none" } : undefined} />
+
       {/* charging dock */}
       <g transform={`translate(${dock.x} ${dock.y})`}>
         <rect x="-26" y="-26" width="52" height="52" rx="10" fill="var(--m-sand)" stroke="var(--m-green)" strokeWidth="4" />
@@ -61,10 +68,15 @@ export default function RobotMap({ markerRef, status, hideRobot = false }) {
 
       {/* the robot (moved directly through the ref → smooth) */}
       <g ref={markerRef} className="rmap__robot" style={hideRobot ? { display: "none" } : undefined}>
+        {/* beam + arrow: where the robot is facing (drawn pointing right, rotated through the ref) */}
+        <g ref={headingRef}>
+          <path d="M0 0 L136 -58 A148 148 0 0 1 136 58 Z" fill="url(#rmBeam)" />
+          <path d="M21 -10 L36 0 L21 10 Z" fill="var(--rm-robot)" stroke="#fff" strokeWidth="2.5" strokeLinejoin="round" />
+        </g>
         <circle className="rmap__pulse" r="22" />
-        <circle r="17" fill="var(--m-gold)" stroke="#fff" strokeWidth="4" />
+        <circle r="17" fill="var(--rm-robot)" stroke="#fff" strokeWidth="4" />
         <path d="M-8 3 Q0 -9 8 3 Q0 10 -8 3Z M0 -1 V3" fill="#fff" stroke="none" />
-        <circle cx="0" cy="1" r="2.6" fill="var(--m-gold)" />
+        <circle cx="0" cy="1" r="2.6" fill="var(--rm-robot)" />
       </g>
     </svg>
   );
