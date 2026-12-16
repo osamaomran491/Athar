@@ -28,3 +28,21 @@ export default function useRobotSim(id = 1) {
     drive: store.drive,
   };
 }
+
+// Full GET /api/telemetry answer + every robot API action — for the robot control panel (/robots/:id).
+export function useRobotControl(id = 1) {
+  const store = getRobotStore(id);
+  const state = useRobotState(id);
+  const raw = useSyncExternalStore(store.subscribeRaw, store.getRaw);
+  return {
+    ...state,
+    data: raw.data,
+    latency: raw.latency,
+    updatedAt: raw.at,
+    apiUrl: store.apiUrl,
+    drive: store.drive,
+    command: store.command,
+    tune: store.tune,
+    motorConfig: store.motorConfig,
+  };
+}

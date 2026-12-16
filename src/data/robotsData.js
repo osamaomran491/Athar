@@ -45,3 +45,34 @@ export const ROUTE = [
 // where the robot stops for a moment (next to each artifact showcase)
 export const STOPS = [{ x: 955, y: 662 }, { x: 796, y: 418 }, { x: 443, y: 485 }];
 export const STOP_SECONDS = 4;
+
+// ─── Robot API names (GET /api/telemetry) → museum-friendly labels ──────────
+// state: what the robot is doing right now
+export const ROBOT_STATES = {
+  FOLLOWING:       { label: "Walking the Gallery Path", ar: "يسير على مسار القاعة", tone: "green" },
+  STOP_ARTIFACT:   { label: "Arrived at an Artifact",   ar: "وصل إلى قطعة أثرية",  tone: "gold" },
+  TURN_AUDIENCE:   { label: "Turning to Face Visitors", ar: "يلتفت نحو الزوار",     tone: "gold" },
+  EXPLAINING:      { label: "Telling the Artifact's Story", ar: "يشرح القطعة الأثرية", tone: "gold" },
+  WAITING_QA:      { label: "Awaiting Visitor Questions", ar: "في انتظار أسئلة الزوار", tone: "gold" },
+  TURN_BACK:       { label: "Turning Back to the Path", ar: "يعود للمسار",          tone: "green" },
+  CLEAR_LINE:      { label: "Leaving the Artifact",     ar: "يغادر القطعة الأثرية", tone: "green" },
+  RETURN_UTURN:    { label: "Turning Toward the Dock",  ar: "يلتف نحو محطة الشحن",  tone: "amber" },
+  RETURNING_START: { label: "Heading to Charge",        ar: "في طريقه للشحن",       tone: "amber" },
+  CHARGING:        { label: "Charging at the Dock",     ar: "يشحن في المحطة",       tone: "amber" },
+  BATTERY_DEAD:    { label: "Battery Depleted",         ar: "البطارية فارغة",       tone: "red" },
+  E_STOP:          { label: "Emergency Stop",           ar: "إيقاف طارئ",           tone: "red" },
+  MANUAL:          { label: "Manual Drive",             ar: "قيادة يدوية",          tone: "purple" },
+};
+// mode: who is driving
+export const ROBOT_MODES = {
+  AUTO:        { label: "Autonomous Tour", tone: "green" },
+  MANUAL:      { label: "Manual Drive",    tone: "purple" },
+  MANUAL_STOP: { label: "Manual · Halted", tone: "red" },
+};
+// powerMode: battery policy
+export const POWER_MODES = {
+  NORMAL:          { label: "Normal Power",       tone: "green" },
+  SAFE_MODE:       { label: "Power Saving",       tone: "amber" },
+  CRITICAL_RETURN: { label: "Critical · Returning to Charge", tone: "red" },
+};
+export const HARDWARE_MODES = { REAL_L298N: "Real Robot · L298N", WOKWI_SIM: "Wokwi Simulator" };

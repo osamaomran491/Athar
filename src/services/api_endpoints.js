@@ -86,7 +86,14 @@ class AtharRobotAPI {
    *     safeSpeed: number,
    *     turnSpeed: number,
    *     turn180Ms: number,
-   *     obstacleStopCm: number
+   *     obstacleStopCm: number,
+   *     irBlackIsHigh: boolean
+   *   },
+   *   motor: {
+   *     leftIn1: number, leftIn2: number, leftPwm: number,
+   *     rightIn1: number, rightIn2: number, rightPwm: number,
+   *     invertLeft: boolean, invertRight: boolean, swapSides: boolean, brakeOnStop: boolean,
+   *     leftScale: number, rightScale: number, minPwm: number
    *   }
    * }>}
    */
@@ -106,7 +113,8 @@ class AtharRobotAPI {
    * @returns {Promise<{ ok: boolean, applied: string, state: string }>}
    */
   async sendCommand(command) {
-    return this._request('/api/command', 'POST', { command });
+    // firmware v3+ reads `cmd`, older builds read `command` → send both so every build understands it
+    return this._request('/api/command', 'POST', { cmd: command, command });
   }
 
   /** إيقاف طوارئ فوري (يوقف المواتير ويمنع الحركة اليدوية حتى يتم إرسال RESUME أو AUTO) */
@@ -185,11 +193,35 @@ class AtharRobotAPI {
    * @param {number} [params.turnSpeed]      - سرعة الدوران حول النفس (60 إلى 255)
    * @param {number} [params.turn180Ms]      - زمن الدوران 180 درجة بالمللي ثانية (200 إلى 5000)
    * @param {number} [params.obstacleStopCm] - مسافة التوقف قبل العوائق بالسنتيمتر (5.0 إلى 100.0)
+   * @param {boolean} [params.irBlackIsHigh] - قطبية حساسات الـ IR: true = الخط الأسود يعطي HIGH
    * @param {boolean} [params.save=false]    - true لحفظ الإعدادات في ذاكرة الفلاش لتبقى بعد إعادة التشغيل
    * @returns {Promise<{ ok: boolean, saved: boolean }>}
    */
   async updateTuning(params) {
     return this._request('/api/tuning', 'POST', params);
+  }
+
+  // ==========================================================================
+  // 5. إعدادات واتجاهات المواتير (MOTOR CONFIG)
+  // ==========================================================================
+
+  /**
+   * عكس / تبديل / معايرة المواتير بدون إعادة رفع الكود
+   * Endpoint: POST /api/motor-config
+   *
+   * @param {Object} params
+   * @param {boolean} [params.invertLeft]  - عكس اتجاه الجنب الشمال
+   * @param {boolean} [params.invertRight] - عكس اتجاه الجنب اليمين
+   * @param {boolean} [params.swapSides]   - تبديل الجنبين (يمين ↔ شمال)
+   * @param {boolean} [params.brakeOnStop] - true = فرملة نشطة (HIGH/HIGH) · false = توقف حر (LOW/LOW)
+   * @param {number}  [params.leftScale]   - قوة الشمال % (50 إلى 100)
+   * @param {number}  [params.rightScale]  - قوة اليمين % (50 إلى 100)
+   * @param {number}  [params.minPwm]      - أقل PWM لتعويض الاحتكاك (0 إلى 150)
+   * @param {boolean} [params.save=false]  - true للحفظ في ذاكرة الفلاش
+   * @returns {Promise<{ ok: boolean, saved: boolean, invertLeft: boolean, invertRight: boolean, swapSides: boolean, leftScale: number, rightScale: number, minPwm: number }>}
+   */
+  async updateMotorConfig(params) {
+    return this._request('/api/motor-config', 'POST', params);
   }
 }
 

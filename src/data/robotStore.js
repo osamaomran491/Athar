@@ -90,6 +90,9 @@ function createRobotStore({ apiUrl }) {
   const listeners = new Set();
   const frameListeners = new Set();
   const telemetryListeners = new Set();
+  // full GET /api/telemetry answer (+ latency) for the robot control panel on /robots/:id
+  let raw = { data: null, latency: null, at: null };
+  const rawListeners = new Set();
   let started = false;
   let autoChargeSent = false;
   let pollTimer = null;
@@ -146,7 +149,9 @@ function createRobotStore({ apiUrl }) {
     target = pointAt(est * LENGTH);
   }
 
-  function handleTelemetry(data) {
+  function handleTelemetry(data, latency) {
+    raw = { data, latency, at: Date.now() };
+    rawListeners.forEach((l) => l());
     const now = performance.now();
     const dt = lastPoll ? Math.min((now - lastPoll) / 1000, 2) : 0;
     lastPoll = now;
@@ -189,6 +194,8 @@ function createRobotStore({ apiUrl }) {
 
   function goOffline() {
     telemetry = { ...EMPTY_TELEMETRY };
+    raw = { data: null, latency: null, at: null };
+    rawListeners.forEach((l) => l());
     robot.status = "paused";
     robot.battery = null;
     robot.toCharge = false;
@@ -203,9 +210,10 @@ function createRobotStore({ apiUrl }) {
   // one request at a time (no overlapping polls), faster while connected
   async function poll() {
     try {
+      const t0 = performance.now();
       const data = await api.getTelemetry();
       failures = 0;
-      handleTelemetry(data);
+      handleTelemetry(data, Math.round(performance.now() - t0));
     } catch {
       failures += 1;
       if (failures >= OFFLINE_AFTER && telemetry.connected) goOffline();
@@ -269,6 +277,35 @@ function createRobotStore({ apiUrl }) {
       }
     },
     get isConnected() { return telemetry.connected; },
+
+    // ─── Full control (robot control panel) ───
+    subscribeRaw(l) { start(); rawListeners.add(l); return () => rawListeners.delete(l); },
+    getRaw: () => raw,
+    // any POST /api/command: E_STOP · MANUAL · AUTO · RESUME · RETURN_CHARGE · RESET_BATTERY · AUDIO_DONE
+    async command(cmd) {
+      if (!api || !telemetry.connected) return { ok: false, error: "Robot is offline" };
+      if (cmd === "RETURN_CHARGE" && (robot.status === "tour" || robot.status === "paused")) robot.toCharge = true;
+      if (cmd === "AUTO" || cmd === "E_STOP") robot.toCharge = false;
+      try {
+        const data = await api.sendCommand(cmd);
+        return { ok: data.ok !== false, data, error: data.error };
+      } catch (e) {
+        return { ok: false, error: e.message };
+      }
+    },
+    // POST /api/tuning
+    async tune(params) {
+      if (!api || !telemetry.connected) return { ok: false, error: "Robot is offline" };
+      try { const data = await api.updateTuning(params); return { ok: data.ok !== false, data, error: data.error }; }
+      catch (e) { return { ok: false, error: e.message }; }
+    },
+    // POST /api/motor-config
+    async motorConfig(params) {
+      if (!api || !telemetry.connected) return { ok: false, error: "Robot is offline" };
+      try { const data = await api.updateMotorConfig(params); return { ok: data.ok !== false, data, error: data.error }; }
+      catch (e) { return { ok: false, error: e.message }; }
+    },
+    apiUrl,
   };
 }
 
