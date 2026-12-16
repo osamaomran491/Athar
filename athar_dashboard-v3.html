@@ -1,0 +1,985 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>ATHAR Robot v4 — Telemetry, Manual Drive & Live Tuning</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --surface: rgba(17, 24, 39, 0.74);
+      --surface-border: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background:
+        radial-gradient(circle at 15% 15%, rgba(56, 189, 248, 0.12), transparent 40%),
+        radial-gradient(circle at 85% 80%, rgba(168, 85, 247, 0.10), transparent 45%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .glass {
+      background: var(--surface);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--surface-border);
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 12px; }
+
+    .brand-dot {
+      width: 14px; height: 14px; border-radius: 50%;
+      background: var(--muted);
+      box-shadow: 0 0 0 4px rgba(148, 163, 184, 0.15);
+      transition: 0.25s;
+    }
+    .brand-dot.online { background: var(--green); box-shadow: 0 0 14px var(--green), 0 0 0 4px rgba(34, 197, 94, 0.2); }
+    .brand-dot.error  { background: var(--red);   box-shadow: 0 0 14px var(--red),   0 0 0 4px rgba(239, 68, 68, 0.2); }
+
+    .brand h1 { font-size: 1.25rem; font-weight: 700; }
+    .brand span { font-size: 0.82rem; color: var(--muted); display: block; }
+
+    .conn-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+    .conn-controls input,
+    .conn-controls select,
+    .tune-input {
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid var(--surface-border);
+      color: var(--text);
+      padding: 9px 12px;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      outline: none;
+      direction: ltr;
+    }
+    .conn-controls input:focus,
+    .conn-controls select:focus,
+    .tune-input:focus { border-color: var(--accent); }
+
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 18px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s ease, opacity 0.2s ease, box-shadow 0.2s ease;
+      color: #fff;
+      user-select: none;
+    }
+    .btn:active { transform: scale(0.96); }
+    .btn-primary { background: linear-gradient(135deg, #0284c7, #38bdf8); color: #04111d; }
+    .btn-stop    { background: linear-gradient(135deg, #b91c1c, #ef4444); }
+    .btn-resume  { background: linear-gradient(135deg, #15803d, #22c55e); }
+    .btn-warn    { background: linear-gradient(135deg, #b45309, #f59e0b); color: #1c1002; }
+    .btn-reset   { background: linear-gradient(135deg, #6d28d9, #a855f7); }
+    .btn-ghost   { background: rgba(30, 41, 59, 0.9); border: 1px solid var(--surface-border); color: var(--text); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 16px;
+    }
+
+    .card-title {
+      font-size: 0.82rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .big-value {
+      font-size: 1.65rem;
+      font-weight: 700;
+      direction: ltr;
+      text-align: right;
+    }
+
+    .sub-row {
+      margin-top: 8px;
+      font-size: 0.84rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent);
+      direction: ltr;
+    }
+    .badge.green  { background: rgba(34, 197, 94, 0.16); color: var(--green); }
+    .badge.amber  { background: rgba(245, 158, 11, 0.16); color: var(--amber); }
+    .badge.red    { background: rgba(239, 68, 68, 0.18); color: var(--red); }
+    .badge.purple { background: rgba(168, 85, 247, 0.2); color: #c084fc; }
+
+    .bar-track {
+      width: 100%; height: 10px;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 12px;
+      border: 1px solid var(--surface-border);
+    }
+    .bar-fill {
+      height: 100%; width: 0%;
+      border-radius: 999px;
+      background: var(--green);
+      transition: width 0.3s ease, background 0.3s ease;
+    }
+
+    .split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 780px) { .split { grid-template-columns: 1fr; } }
+
+    .ir-array {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 10px;
+      margin-top: 14px;
+      direction: ltr;
+    }
+    .ir-node {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--surface-border);
+      border-radius: 12px;
+      padding: 14px 8px;
+      text-align: center;
+      transition: 0.15s;
+    }
+    .ir-node.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--accent);
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.28);
+    }
+    .ir-led {
+      width: 16px; height: 16px; border-radius: 50%;
+      margin: 0 auto 8px; background: #334155; transition: 0.15s;
+    }
+    .ir-node.active .ir-led { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+    .ir-label { font-size: 0.78rem; color: var(--muted); }
+    .ir-val { font-size: 0.95rem; font-weight: 700; margin-top: 2px; }
+
+    .cmd-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .cmd-grid .btn { padding: 12px 10px; font-size: 0.9rem; }
+
+    /* Manual D-Pad */
+    .manual-layout {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      margin-top: 10px;
+    }
+
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 74px);
+      grid-template-rows: repeat(3, 64px);
+      gap: 8px;
+      direction: ltr;
+      margin: 0 auto;
+    }
+
+    .dpad-btn {
+      background: rgba(30, 41, 59, 0.95);
+      border: 1px solid var(--surface-border);
+      border-radius: 14px;
+      color: var(--text);
+      font-size: 1.2rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      touch-action: none;
+      transition: 0.1s;
+    }
+    .dpad-btn small { font-size: 0.65rem; color: var(--muted); font-weight: 500; }
+    .dpad-btn.active,
+    .dpad-btn:active {
+      background: rgba(56, 189, 248, 0.28);
+      border-color: var(--accent);
+      box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+      transform: scale(0.95);
+    }
+    .dpad-btn.stop-center {
+      background: rgba(239, 68, 68, 0.2);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+
+    .manual-side {
+      flex: 1;
+      min-width: 240px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .slider-row label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.86rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .slider-row input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .wheel-tests {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    /* Live Tuning Panel */
+    .tuning-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .tune-field { display: flex; flex-direction: column; gap: 6px; }
+    .tune-field label {
+      font-size: 0.8rem; color: var(--muted);
+      display: flex; justify-content: space-between;
+    }
+    .tune-actions {
+      display: flex; flex-wrap: wrap; gap: 10px;
+      margin-top: 16px; align-items: center;
+    }
+
+    .console {
+      background: #030712;
+      border: 1px solid var(--surface-border);
+      border-radius: 12px;
+      padding: 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+      color: #a5f3fc;
+      direction: ltr;
+      text-align: left;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+
+    .log-status {
+      margin-top: 8px;
+      font-size: 0.83rem;
+      color: var(--muted);
+      direction: ltr;
+      text-align: left;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Connection Header -->
+    <div class="glass header">
+      <div class="brand">
+        <div id="statusDot" class="brand-dot"></div>
+        <div>
+          <h1>ATHAR Robot v4 — Manual Drive & Live Tuning</h1>
+          <span id="connMeta">غير متصل — أدخل عنوان الـ ESP32 واضغط اتصال</span>
+        </div>
+      </div>
+
+      <div class="conn-controls">
+        <input id="baseUrl" type="text" value="http://192.168.4.1" placeholder="http://192.168.4.1" />
+        <select id="pollRate" title="معدل التحديث">
+          <option value="250">250 ms</option>
+          <option value="500" selected>500 ms</option>
+          <option value="1000">1000 ms</option>
+        </select>
+        <button id="toggleBtn" class="btn btn-primary" onclick="togglePolling()">اتصال</button>
+      </div>
+    </div>
+
+    <!-- Primary Telemetry Cards -->
+    <div class="grid">
+      <div class="glass">
+        <div class="card-title">
+          <span>حالة الروبوت (State)</span>
+          <span id="modeBadge" class="badge">AUTO</span>
+        </div>
+        <div id="stateVal" class="big-value">—</div>
+        <div class="sub-row">
+          <span>الاتجاه: <strong id="dirVal" style="color:var(--text)">—</strong></span>
+          <span>السرعة: <strong id="speedVal" style="color:var(--text)">—</strong></span>
+        </div>
+      </div>
+
+      <div class="glass">
+        <div class="card-title">
+          <span>البطارية (4S LiPo)</span>
+          <span id="powerBadge" class="badge green">NORMAL</span>
+        </div>
+        <div id="battPercent" class="big-value">—%</div>
+        <div class="bar-track"><div id="battBar" class="bar-fill"></div></div>
+        <div class="sub-row">
+          <span id="battVolt">— V</span>
+          <span id="battCurr">— A</span>
+        </div>
+      </div>
+
+      <div class="glass">
+        <div class="card-title">
+          <span>المسافة الأمامية (ISR)</span>
+          <span id="obsBadge" class="badge green">CLEAR</span>
+        </div>
+        <div id="distVal" class="big-value">— cm</div>
+        <div class="bar-track"><div id="distBar" class="bar-fill"></div></div>
+        <div class="sub-row">
+          <span id="distLimitLabel">حد التوقف: 20 cm</span>
+          <span id="distHint">—</span>
+        </div>
+      </div>
+
+      <div class="glass">
+        <div class="card-title">
+          <span>أداء حلقة التحكم (Core 1)</span>
+          <span id="hwBadge" class="badge">—</span>
+        </div>
+        <div id="loopUsVal" class="big-value">— µs</div>
+        <div class="sub-row">
+          <span>الآثار: <strong id="artifactsVal" style="color:var(--text)">0</strong></span>
+          <span id="lastUpdate">—</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Manual Control Panel -->
+    <div class="glass">
+      <div class="card-title">
+        <span>التحكم اليدوي واختبار المواتير (Hold to Drive — يدعم الكيبورد WASD / الأسهم)</span>
+        <span id="manualBadge" class="badge purple">DEADMAN 600ms</span>
+      </div>
+      <div class="manual-layout">
+        <div class="dpad">
+          <div></div>
+          <button class="dpad-btn" id="btnFwd" data-l="1" data-r="1">▲<small>W</small></button>
+          <div></div>
+
+          <button class="dpad-btn" id="btnLeft" data-l="-1" data-r="1">◀<small>A</small></button>
+          <button class="dpad-btn stop-center" id="btnStop" onclick="stopManualNow()">■<small>STOP</small></button>
+          <button class="dpad-btn" id="btnRight" data-l="1" data-r="-1">▶<small>D</small></button>
+
+          <div></div>
+          <button class="dpad-btn" id="btnBack" data-l="-1" data-r="-1">▼<small>S</small></button>
+          <div></div>
+        </div>
+
+        <div class="manual-side">
+          <div class="slider-row">
+            <label>
+              <span>سرعة التحكم اليدوي (PWM)</span>
+              <strong id="manualSpeedLabel" style="color:var(--accent)">170 / 255</strong>
+            </label>
+            <input id="manualSpeed" type="range" min="60" max="255" step="5" value="170"
+                   oninput="document.getElementById('manualSpeedLabel').textContent = this.value + ' / 255'" />
+          </div>
+
+          <div class="wheel-tests">
+            <button class="btn btn-ghost" id="btnTestLFwd" data-l="1" data-r="0">اختبار شمال قدام</button>
+            <button class="btn btn-ghost" id="btnTestLBack" data-l="-1" data-r="0">اختبار شمال خلف</button>
+            <button class="btn btn-ghost" id="btnTestRFwd" data-l="0" data-r="1">اختبار يمين قدام</button>
+            <button class="btn btn-ghost" id="btnTestRBack" data-l="0" data-r="-1">اختبار يمين خلف</button>
+          </div>
+
+          <div class="wheel-tests" style="align-items:end">
+            <div class="tune-field">
+              <label><span>سرعة شمال (-255..255)</span></label>
+              <input id="customLeftPwm" class="tune-input" type="number" min="-255" max="255" step="5" value="0" />
+            </div>
+            <div class="tune-field">
+              <label><span>سرعة يمين (-255..255)</span></label>
+              <input id="customRightPwm" class="tune-input" type="number" min="-255" max="255" step="5" value="-200" />
+            </div>
+            <button class="btn btn-primary" id="btnCustomDrive">اختبار مخصص (اضغط باستمرار)</button>
+          </div>
+
+          <div id="motorPinsLive" class="log-status" style="margin-top:0; direction:ltr; text-align:left">
+            Pins Live -> L(42/40/39): IN1=0 IN2=0 PWM=0 | R(41/1/2): IN1=0 IN2=0 PWM=0
+          </div>
+
+          <div class="wheel-tests">
+            <button class="btn btn-reset" onclick="sendCommand('MANUAL')">تفعيل الوضع اليدوي (MANUAL)</button>
+            <button class="btn btn-resume" onclick="sendCommand('AUTO')">العودة للوضع الذاتي (AUTO)</button>
+          </div>
+
+          <div id="manualLog" class="log-status">اضغط مع الاستمرار للحركة — عند رفع اليد يقف الروبوت فوراً</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- IR Array & Command Controls -->
+    <div class="split">
+      <div class="glass">
+        <div class="card-title">
+          <span>مصفوفة حساسات الخط (5x IR)</span>
+          <span style="font-size:0.78rem; color:var(--muted)">1 = خط / علامة</span>
+        </div>
+        <div class="ir-array">
+          <div class="ir-node" id="ir0"><div class="ir-led"></div><div class="ir-label">IR 1</div><div class="ir-val">0</div></div>
+          <div class="ir-node" id="ir1"><div class="ir-led"></div><div class="ir-label">IR 2</div><div class="ir-val">0</div></div>
+          <div class="ir-node" id="ir2"><div class="ir-led"></div><div class="ir-label">IR 3</div><div class="ir-val">0</div></div>
+          <div class="ir-node" id="ir3"><div class="ir-led"></div><div class="ir-label">IR 4</div><div class="ir-val">0</div></div>
+          <div class="ir-node" id="ir4"><div class="ir-led"></div><div class="ir-label">IR 5</div><div class="ir-val">0</div></div>
+        </div>
+      </div>
+
+      <div class="glass">
+        <div class="card-title">
+          <span>أوامر النظام (POST /api/command)</span>
+          <span id="cmdStatus" class="badge">READY</span>
+        </div>
+        <div class="cmd-grid">
+          <button class="btn btn-stop" onclick="sendCommand('E_STOP')">إيقاف طارئ (E-STOP)</button>
+          <button class="btn btn-resume" onclick="sendCommand('RESUME')">استئناف (RESUME)</button>
+          <button class="btn btn-warn" onclick="sendCommand('RETURN_CHARGE')">رجوع للشحن</button>
+          <button class="btn btn-reset" onclick="sendCommand('RESET_BATTERY')">شحن البطارية 100%</button>
+        </div>
+        <div id="cmdLog" class="log-status">Last command: none</div>
+      </div>
+    </div>
+
+    <!-- Motor Configuration Panel -->
+    <div class="glass">
+      <div class="card-title">
+        <span>إعدادات واتجاهات المواتير (Motor Drivers Config — POST /api/motor-config)</span>
+        <span id="motorCfgStatus" class="badge">SYNCED</span>
+      </div>
+      <div class="tuning-grid">
+        <div class="tune-field">
+          <label><span>عكس اتجاه الشمال</span><span>invertLeft</span></label>
+          <select id="m_invertLeft" class="tune-input">
+            <option value="false">عادي (false)</option>
+            <option value="true">معكوس (true)</option>
+          </select>
+        </div>
+        <div class="tune-field">
+          <label><span>عكس اتجاه اليمين</span><span>invertRight</span></label>
+          <select id="m_invertRight" class="tune-input">
+            <option value="false">عادي (false)</option>
+            <option value="true">معكوس (true)</option>
+          </select>
+        </div>
+        <div class="tune-field">
+          <label><span>تبديل الجانبين (يمين ↔ شمال)</span><span>swapSides</span></label>
+          <select id="m_swapSides" class="tune-input">
+            <option value="false">طبيعي (false)</option>
+            <option value="true">مبدّل (true)</option>
+          </select>
+        </div>
+        <div class="tune-field">
+          <label><span>وضع التوقف</span><span>brakeOnStop</span></label>
+          <select id="m_brakeOnStop" class="tune-input">
+            <option value="false">توقف حر Coast (LOW/LOW)</option>
+            <option value="true">فرملة نشطة Brake (HIGH/HIGH)</option>
+          </select>
+        </div>
+        <div class="tune-field">
+          <label><span>قوة الشمال (%)</span><span>50 - 100%</span></label>
+          <input id="m_leftScale" class="tune-input" type="number" min="50" max="100" step="1" value="100" />
+        </div>
+        <div class="tune-field">
+          <label><span>قوة اليمين (%)</span><span>50 - 100%</span></label>
+          <input id="m_rightScale" class="tune-input" type="number" min="50" max="100" step="1" value="100" />
+        </div>
+        <div class="tune-field">
+          <label><span>أقل PWM (تعويض الاحتكاك)</span><span>0 - 150</span></label>
+          <input id="m_minPwm" class="tune-input" type="number" min="0" max="150" step="5" value="0" />
+        </div>
+      </div>
+      <div class="tune-actions">
+        <button class="btn btn-primary" onclick="sendMotorConfig(false)">تطبيق فوري (RAM)</button>
+        <button class="btn btn-resume" onclick="sendMotorConfig(true)">تطبيق + حفظ دائم (Flash)</button>
+        <span id="motorCfgLog" class="log-status" style="margin-top:0">تحكم كامل في اتجاهات المواتير ومعايرتها بدون إعادة رفع الكود</span>
+      </div>
+    </div>
+
+    <!-- Live Tuning Panel -->
+    <div class="glass">
+      <div class="card-title">
+        <span>المعايرة الحية (Live PD & Speed Tuning — POST /api/tuning)</span>
+        <span id="tuneStatus" class="badge">SYNCED</span>
+      </div>
+      <div class="tuning-grid">
+        <div class="tune-field">
+          <label><span>Kp (الاستجابة)</span><span>0 - 120</span></label>
+          <input id="t_kp" class="tune-input" type="number" step="0.5" value="28" />
+        </div>
+        <div class="tune-field">
+          <label><span>Kd (التخميد)</span><span>0 - 120</span></label>
+          <input id="t_kd" class="tune-input" type="number" step="0.5" value="14" />
+        </div>
+        <div class="tune-field">
+          <label><span>السرعة العادية</span><span>60 - 255</span></label>
+          <input id="t_normalSpeed" class="tune-input" type="number" step="5" value="190" />
+        </div>
+        <div class="tune-field">
+          <label><span>سرعة الدوران</span><span>60 - 255</span></label>
+          <input id="t_turnSpeed" class="tune-input" type="number" step="5" value="150" />
+        </div>
+        <div class="tune-field">
+          <label><span>زمن الـ 180° (ms)</span><span>200 - 5000</span></label>
+          <input id="t_turn180Ms" class="tune-input" type="number" step="25" value="1200" />
+        </div>
+        <div class="tune-field">
+          <label><span>مسافة العائق (cm)</span><span>5 - 100</span></label>
+          <input id="t_obsCm" class="tune-input" type="number" step="1" value="20" />
+        </div>
+        <div class="tune-field">
+          <label><span>قطبية حساس الـ IR</span><span>بدون إعادة رفع</span></label>
+          <select id="t_irBlackIsHigh" class="tune-input">
+            <option value="true">true — يلقط أسود (HIGH)</option>
+            <option value="false">false — يلقط أبيض / معكوس (LOW)</option>
+          </select>
+        </div>
+      </div>
+      <div class="tune-actions">
+        <button class="btn btn-primary" onclick="sendTuning(false)">تطبيق فوري (RAM)</button>
+        <button class="btn btn-resume" onclick="sendTuning(true)">تطبيق + حفظ دائم (Flash)</button>
+        <span id="tuneLog" class="log-status" style="margin-top:0">تُطبّق القيم لحظياً بدون إعادة رفع الكود</span>
+      </div>
+    </div>
+
+    <!-- Raw JSON Inspector -->
+    <div class="glass">
+      <div class="card-title">
+        <span>Raw JSON Response (GET /api/telemetry)</span>
+        <span id="latencyBadge" class="badge">— ms</span>
+      </div>
+      <pre id="rawJson" class="console">Waiting for connection...</pre>
+    </div>
+  </div>
+
+  <script>
+    let pollTimer = null;
+    let isRunning = false;
+    let tuningInitialized = false;
+    let motorInitialized = false;
+
+    // متغيرات التحكم اليدوي المستمر (Hold-to-Drive + Heartbeat)
+    let manualHeartbeat = null;
+    let activeDriveKey = null;
+
+    function getBaseUrl() {
+      return document.getElementById('baseUrl').value.trim().replace(/\/+$/, '');
+    }
+
+    function setConnectionStatus(status, message) {
+      document.getElementById('statusDot').className = 'brand-dot ' + status;
+      document.getElementById('connMeta').textContent = message;
+    }
+
+    function togglePolling() {
+      const btn = document.getElementById('toggleBtn');
+      if (isRunning) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+        isRunning = false;
+        btn.textContent = 'اتصال';
+        setConnectionStatus('', 'تم إيقاف التحديث التلقائي');
+      } else {
+        isRunning = true;
+        tuningInitialized = false;
+        btn.textContent = 'إيقاف';
+        fetchTelemetry();
+        pollTimer = setInterval(fetchTelemetry, parseInt(document.getElementById('pollRate').value, 10));
+      }
+    }
+
+    document.getElementById('pollRate').addEventListener('change', () => {
+      if (isRunning) {
+        clearInterval(pollTimer);
+        pollTimer = setInterval(fetchTelemetry, parseInt(document.getElementById('pollRate').value, 10));
+      }
+    });
+
+    async function fetchTelemetry() {
+      const url = `${getBaseUrl()}/api/telemetry`;
+      const t0 = performance.now();
+
+      try {
+        const res = await fetch(url, { method: 'GET', headers: { 'Accept': 'application/json' }, cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const latency = Math.round(performance.now() - t0);
+
+        setConnectionStatus('online', `متصل بـ ${getBaseUrl()}`);
+        document.getElementById('latencyBadge').textContent = `${latency} ms`;
+        document.getElementById('rawJson').textContent = JSON.stringify(data, null, 2);
+        renderTelemetry(data);
+      } catch (err) {
+        setConnectionStatus('error', `تعذر الاتصال بـ ${url} (${err.message})`);
+        document.getElementById('latencyBadge').textContent = 'ERR';
+      }
+    }
+
+    function renderTelemetry(d) {
+      document.getElementById('stateVal').textContent = d.state ?? '—';
+      document.getElementById('dirVal').textContent = d.direction ?? '—';
+      document.getElementById('speedVal').textContent = d.speed ?? '—';
+      document.getElementById('hwBadge').textContent = d.hardwareMode ?? '—';
+      document.getElementById('loopUsVal').textContent = `${d.controlLoopUs ?? 0} µs`;
+
+      const modeBadge = document.getElementById('modeBadge');
+      modeBadge.textContent = d.mode ?? 'AUTO';
+      modeBadge.className = 'badge ' + (
+        d.mode === 'MANUAL_STOP' ? 'red' :
+        d.mode === 'MANUAL' ? 'purple' : 'green'
+      );
+
+      const pct  = d.battery?.percent ?? 0;
+      const volt = d.battery?.voltage ?? 0;
+      const curr = d.battery?.current ?? 0;
+
+      document.getElementById('battPercent').textContent = `${pct}%`;
+      document.getElementById('battVolt').textContent = `${Number(volt).toFixed(2)} V`;
+      document.getElementById('battCurr').textContent = curr < 0
+        ? `شحن (${Math.abs(curr).toFixed(2)} A)`
+        : `سحب (${Number(curr).toFixed(2)} A)`;
+
+      const battBar = document.getElementById('battBar');
+      battBar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+      battBar.style.background = pct <= 10 ? 'var(--red)' : pct <= 20 ? 'var(--amber)' : 'var(--green)';
+
+      const powerBadge = document.getElementById('powerBadge');
+      powerBadge.textContent = d.powerMode ?? 'NORMAL';
+      powerBadge.className = 'badge ' + (
+        d.powerMode === 'CRITICAL_RETURN' ? 'red' :
+        d.powerMode === 'SAFE_MODE' ? 'amber' : 'green'
+      );
+
+      const obsLimit = Number(d.tuning?.obstacleStopCm ?? 20);
+      document.getElementById('distLimitLabel').textContent = `حد التوقف: ${obsLimit} cm`;
+
+      const dist = Number(d.distanceCm ?? 0);
+      document.getElementById('distVal').textContent = `${dist.toFixed(1)} cm`;
+      const distBar = document.getElementById('distBar');
+      distBar.style.width = `${Math.max(0, Math.min(100, (dist / 200) * 100))}%`;
+
+      const obsBadge = document.getElementById('obsBadge');
+      if (dist < obsLimit) {
+        distBar.style.background = 'var(--red)';
+        obsBadge.textContent = 'OBSTACLE';
+        obsBadge.className = 'badge red';
+        document.getElementById('distHint').textContent = 'عائق قريب!';
+      } else {
+        distBar.style.background = 'var(--accent)';
+        obsBadge.textContent = 'CLEAR';
+        obsBadge.className = 'badge green';
+        document.getElementById('distHint').textContent = 'المسار آمن';
+      }
+
+      document.getElementById('artifactsVal').textContent = d.artifacts ?? 0;
+      document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString();
+
+      if (Array.isArray(d.ir)) {
+        d.ir.forEach((val, idx) => {
+          const el = document.getElementById(`ir${idx}`);
+          if (!el) return;
+          el.classList.toggle('active', val === 1);
+          el.querySelector('.ir-val').textContent = val;
+        });
+      }
+
+      if (!tuningInitialized && d.tuning) {
+        document.getElementById('t_kp').value          = d.tuning.kp;
+        document.getElementById('t_kd').value          = d.tuning.kd;
+        document.getElementById('t_normalSpeed').value = d.tuning.normalSpeed;
+        document.getElementById('t_turnSpeed').value   = d.tuning.turnSpeed;
+        document.getElementById('t_turn180Ms').value   = d.tuning.turn180Ms;
+        document.getElementById('t_obsCm').value       = d.tuning.obstacleStopCm;
+        if (typeof d.tuning.irBlackIsHigh === 'boolean') {
+          document.getElementById('t_irBlackIsHigh').value = String(d.tuning.irBlackIsHigh);
+        }
+        tuningInitialized = true;
+      }
+
+      if (d.motor) {
+        document.getElementById('motorPinsLive').textContent =
+          `Pins Live -> L(42/40/39): IN1=${d.motor.leftIn1} IN2=${d.motor.leftIn2} PWM=${d.motor.leftPwm} | R(41/1/2): IN1=${d.motor.rightIn1} IN2=${d.motor.rightIn2} PWM=${d.motor.rightPwm}`;
+
+        if (!motorInitialized) {
+          document.getElementById('m_invertLeft').value  = String(Boolean(d.motor.invertLeft));
+          document.getElementById('m_invertRight').value = String(Boolean(d.motor.invertRight));
+          document.getElementById('m_swapSides').value   = String(Boolean(d.motor.swapSides));
+          document.getElementById('m_brakeOnStop').value = String(Boolean(d.motor.brakeOnStop));
+          document.getElementById('m_leftScale').value   = d.motor.leftScale ?? 100;
+          document.getElementById('m_rightScale').value  = d.motor.rightScale ?? 100;
+          document.getElementById('m_minPwm').value      = d.motor.minPwm ?? 0;
+          motorInitialized = true;
+        }
+      }
+    }
+
+    // ==================== التحكم اليدوي (POST /api/manual) ====================
+    async function postManual(left, right) {
+      try {
+        const res = await fetch(`${getBaseUrl()}/api/manual`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ left, right })
+        });
+        const data = await res.json();
+        document.getElementById('manualLog').textContent = data.ok
+          ? `Manual -> L=${left}, R=${right}`
+          : `Manual Error: ${data.error}`;
+      } catch (err) {
+        document.getElementById('manualLog').textContent = `Manual failed: ${err.message}`;
+      }
+    }
+
+    function startManualDrive(lDir, rDir) {
+      clearInterval(manualHeartbeat);
+      const spd = parseInt(document.getElementById('manualSpeed').value, 10);
+      const left = lDir * spd;
+      const right = rDir * spd;
+      postManual(left, right);
+      // إرسال نبضة كل 200ms لإبقاء الروبوت متحركاً ضمن مهلة Deadman (600ms)
+      manualHeartbeat = setInterval(() => postManual(left, right), 200);
+    }
+
+    function stopManualNow() {
+      clearInterval(manualHeartbeat);
+      manualHeartbeat = null;
+      activeDriveKey = null;
+      document.querySelectorAll('.dpad-btn').forEach(b => b.classList.remove('active'));
+      postManual(0, 0);
+    }
+
+    // ربط أزرار اللمس والماوس (D-Pad + اختبار كل موتور منفرداً)
+    document.querySelectorAll('[data-l][data-r]').forEach(btn => {
+      const lDir = parseInt(btn.dataset.l, 10);
+      const rDir = parseInt(btn.dataset.r, 10);
+
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        btn.classList.add('active');
+        startManualDrive(lDir, rDir);
+      });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(evt => {
+        btn.addEventListener(evt, () => {
+          if (btn.classList.contains('active')) {
+            btn.classList.remove('active');
+            stopManualNow();
+          }
+        });
+      });
+    });
+
+    function startManualRaw(left, right) {
+      clearInterval(manualHeartbeat);
+      postManual(left, right);
+      manualHeartbeat = setInterval(() => postManual(left, right), 200);
+    }
+
+    const customDriveBtn = document.getElementById('btnCustomDrive');
+    customDriveBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      customDriveBtn.classList.add('active');
+      const l = parseInt(document.getElementById('customLeftPwm').value, 10) || 0;
+      const r = parseInt(document.getElementById('customRightPwm').value, 10) || 0;
+      startManualRaw(l, r);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(evt => {
+      customDriveBtn.addEventListener(evt, () => {
+        if (customDriveBtn.classList.contains('active')) {
+          customDriveBtn.classList.remove('active');
+          stopManualNow();
+        }
+      });
+    });
+
+    // ربط الكيبورد (WASD والأسهم و Space للإيقاف)
+    const keyMap = {
+      'KeyW': { l: 1, r: 1, id: 'btnFwd' },
+      'ArrowUp': { l: 1, r: 1, id: 'btnFwd' },
+      'KeyS': { l: -1, r: -1, id: 'btnBack' },
+      'ArrowDown': { l: -1, r: -1, id: 'btnBack' },
+      'KeyA': { l: -1, r: 1, id: 'btnLeft' },
+      'ArrowLeft': { l: -1, r: 1, id: 'btnLeft' },
+      'KeyD': { l: 1, r: -1, id: 'btnRight' },
+      'ArrowRight': { l: 1, r: -1, id: 'btnRight' }
+    };
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      if (e.code === 'Space') { e.preventDefault(); stopManualNow(); return; }
+      const mapping = keyMap[e.code];
+      if (!mapping || e.repeat || activeDriveKey === e.code) return;
+      e.preventDefault();
+      activeDriveKey = e.code;
+      document.getElementById(mapping.id)?.classList.add('active');
+      startManualDrive(mapping.l, mapping.r);
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (activeDriveKey === e.code) {
+        stopManualNow();
+      }
+    });
+
+    // ==================== الأوامر والمعايرة ====================
+    async function sendCommand(cmd) {
+      const cmdStatus = document.getElementById('cmdStatus');
+      const cmdLog = document.getElementById('cmdLog');
+      cmdStatus.textContent = 'SENDING...';
+      cmdStatus.className = 'badge amber';
+
+      try {
+        const res = await fetch(`${getBaseUrl()}/api/command`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cmd })
+        });
+        const data = await res.json();
+        cmdStatus.textContent = data.ok ? 'OK' : 'ERR';
+        cmdStatus.className = 'badge ' + (data.ok ? 'green' : 'red');
+        cmdLog.textContent = `Last command: ${cmd} -> ${JSON.stringify(data)}`;
+        fetchTelemetry();
+      } catch (err) {
+        cmdStatus.textContent = 'FAILED';
+        cmdStatus.className = 'badge red';
+        cmdLog.textContent = `Command failed (${cmd}): ${err.message}`;
+      }
+    }
+
+    async function sendTuning(saveToFlash) {
+      const statusEl = document.getElementById('tuneStatus');
+      const logEl = document.getElementById('tuneLog');
+
+      const payload = {
+        kp: parseFloat(document.getElementById('t_kp').value),
+        kd: parseFloat(document.getElementById('t_kd').value),
+        normalSpeed: parseInt(document.getElementById('t_normalSpeed').value, 10),
+        turnSpeed: parseInt(document.getElementById('t_turnSpeed').value, 10),
+        turn180Ms: parseInt(document.getElementById('t_turn180Ms').value, 10),
+        obstacleStopCm: parseFloat(document.getElementById('t_obsCm').value),
+        irBlackIsHigh: document.getElementById('t_irBlackIsHigh').value === 'true',
+        save: saveToFlash
+      };
+
+      statusEl.textContent = 'UPDATING...';
+      statusEl.className = 'badge amber';
+
+      try {
+        const res = await fetch(`${getBaseUrl()}/api/tuning`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        statusEl.textContent = data.saved ? 'SAVED (FLASH)' : 'APPLIED (RAM)';
+        statusEl.className = 'badge green';
+        logEl.textContent = `Updated -> Kp=${payload.kp}, Kd=${payload.kd}, Speed=${payload.normalSpeed}, IR_Black=${payload.irBlackIsHigh}`;
+        fetchTelemetry();
+      } catch (err) {
+        statusEl.textContent = 'ERROR';
+        statusEl.className = 'badge red';
+        logEl.textContent = `Tuning failed: ${err.message}`;
+      }
+    }
+
+    async function sendMotorConfig(saveToFlash) {
+      const statusEl = document.getElementById('motorCfgStatus');
+      const logEl = document.getElementById('motorCfgLog');
+
+      const payload = {
+        invertLeft:  document.getElementById('m_invertLeft').value === 'true',
+        invertRight: document.getElementById('m_invertRight').value === 'true',
+        swapSides:   document.getElementById('m_swapSides').value === 'true',
+        brakeOnStop: document.getElementById('m_brakeOnStop').value === 'true',
+        leftScale:   parseInt(document.getElementById('m_leftScale').value, 10) || 100,
+        rightScale:  parseInt(document.getElementById('m_rightScale').value, 10) || 100,
+        minPwm:      parseInt(document.getElementById('m_minPwm').value, 10) || 0,
+        save:        saveToFlash
+      };
+
+      statusEl.textContent = 'UPDATING...';
+      statusEl.className = 'badge amber';
+
+      try {
+        const res = await fetch(`${getBaseUrl()}/api/motor-config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        statusEl.textContent = data.saved ? 'SAVED (FLASH)' : 'APPLIED (RAM)';
+        statusEl.className = 'badge green';
+        logEl.textContent = `InvL=${data.invertLeft}, InvR=${data.invertRight}, Swap=${data.swapSides}, Scale=${data.leftScale}%/${data.rightScale}%, MinPWM=${data.minPwm}`;
+        fetchTelemetry();
+      } catch (err) {
+        statusEl.textContent = 'ERROR';
+        statusEl.className = 'badge red';
+        logEl.textContent = `Motor config failed: ${err.message}`;
+      }
+    }
+  </script>
+</body>
+</html>
