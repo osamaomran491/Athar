@@ -28,7 +28,6 @@ const DEADMAN = 600; // ms the robot keeps moving after the last manual command
 const LOST_AFTER = 800; // ms without seeing the line before "left the path" is reported
 const OFF_TRACK = 60; // map units away from the route that count as off the path (manual drive / exact x,y)
 const LATERAL = 9; // map units per IR sensor step, exaggerated so a small drift is visible
-const TRAIL_POINTS = 400; // how much of the travelled path stays drawn
 
 // ─── Track geometry (turns "progress" into an x/y point and back) ───
 const pts = ROUTE;
@@ -122,7 +121,6 @@ function createRobotStore({ apiUrl }) {
   let driveSeq = 0;
   let turnPwm = 110, turnSec = 1.2;
   let lostSince = 0;
-  let trail = []; // travelled path [{x, y}]
 
   const listeners = new Set();
   const frameListeners = new Set();
@@ -213,7 +211,7 @@ function createRobotStore({ apiUrl }) {
 
     const finish = (alert) => {
       telemetry.alert = alert;
-      if (first) { shownS = est * LENGTH; current = { ...target }; shownHeading = heading; trail = []; }
+      if (first) { shownS = est * LENGTH; current = { ...target }; shownHeading = heading; }
     };
     const offTrack = () => (nearestOnTrack(target).d > OFF_TRACK ? "off" : null);
     const isNum = (v) => v != null && v !== "" && Number.isFinite(Number(v));
@@ -349,7 +347,6 @@ function createRobotStore({ apiUrl }) {
     free = exact = synced = backwards = false;
     wheels = { l: 0, r: 0, until: 0 };
     localDriveAt = -Infinity;
-    trail = [];
     publish();
     publishTelemetry();
   }
@@ -369,7 +366,7 @@ function createRobotStore({ apiUrl }) {
     }
   }
 
-  const pose = () => ({ x: current.x, y: current.y, heading: (shownHeading * 180) / Math.PI, trail });
+  const pose = () => ({ x: current.x, y: current.y, heading: (shownHeading * 180) / Math.PI });
 
   function start() {
     if (started || typeof window === "undefined") return;
@@ -394,10 +391,6 @@ function createRobotStore({ apiUrl }) {
       }
       const turn = Math.atan2(Math.sin(heading - shownHeading), Math.cos(heading - shownHeading)); // shortest way round
       shownHeading += turn * Math.min(1, dt * 5);
-      const tip = trail[trail.length - 1];
-      if (synced && (!tip || Math.hypot(tip.x - current.x, tip.y - current.y) > 5)) {
-        trail = [...trail.slice(1 - TRAIL_POINTS), { x: current.x, y: current.y }];
-      }
       frameListeners.forEach((f) => f(pose()));
       requestAnimationFrame(frame);
     };

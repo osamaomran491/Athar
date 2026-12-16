@@ -154,7 +154,6 @@
 .rmap { --rm-robot: var(--m-gold); }
 .rmap--alert { --rm-robot: var(--r-red); }
 .rmap--blocked { --rm-robot: #d08a1c; }
-.rmap__trail { fill: none; stroke: var(--m-green); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
 .rmap__pulse { fill: var(--rm-robot); opacity: .25; transform-box: fill-box; transform-origin: center; animation: rmapPulse 1.8s ease-out infinite; }
 .rmap--paused .rmap__pulse, .rmap--charging .rmap__pulse { animation-play-state: paused; opacity: .12; }
 @keyframes rmapPulse { from { transform: scale(.6); opacity: .45; } to { transform: scale(1.8); opacity: 0; } }

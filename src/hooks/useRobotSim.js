@@ -15,27 +15,18 @@ export default function useRobotSim(id = 1) {
   const state = useRobotState(id);
   const markerRef = useRef(null); // the robot
   const headingRef = useRef(null); // the beam in front of it
-  const trailRef = useRef(null); // the path it travelled
   // move the map marker every frame without re-rendering React
   useEffect(
-    () => {
-      let drawn = null;
-      return store.onFrame((p) => {
-        markerRef.current?.setAttribute("transform", `translate(${p.x} ${p.y})`);
-        headingRef.current?.setAttribute("transform", `rotate(${p.heading})`);
-        if (trailRef.current && drawn !== p.trail) {
-          drawn = p.trail;
-          trailRef.current.setAttribute("points", p.trail.map((t) => `${t.x.toFixed(1)},${t.y.toFixed(1)}`).join(" "));
-        }
-      });
-    },
+    () => store.onFrame((p) => {
+      markerRef.current?.setAttribute("transform", `translate(${p.x} ${p.y})`);
+      headingRef.current?.setAttribute("transform", `rotate(${p.heading})`);
+    }),
     [store]
   );
   return {
     ...state,
     markerRef,
     headingRef,
-    trailRef,
     pause: store.pause,
     play: store.play,
     charge: store.charge,

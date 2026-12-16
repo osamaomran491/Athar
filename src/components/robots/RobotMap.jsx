@@ -12,7 +12,7 @@ function Ankh({ x, y, s = 1 }) {
   );
 }
 
-export default function RobotMap({ markerRef, headingRef, trailRef, status, alert = null, hideRobot = false }) {
+export default function RobotMap({ markerRef, headingRef, status, alert = null, hideRobot = false }) {
   return (
     <svg className={`rmap rmap--${status} ${alert ? `rmap--alert rmap--${alert}` : ""}`} viewBox="0 0 1345 896" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live robot location map">
       <defs>
@@ -55,9 +55,6 @@ export default function RobotMap({ markerRef, headingRef, trailRef, status, aler
 
       {/* robot route */}
       <path d={routeD} fill="none" stroke="var(--m-gold)" strokeWidth="4" strokeDasharray="4 14" strokeLinecap="round" opacity=".7" />
-
-      {/* the path the robot really travelled */}
-      <polyline ref={trailRef} className="rmap__trail" style={hideRobot ? { display: "none" } : undefined} />
 
       {/* charging dock */}
       <g transform={`translate(${dock.x} ${dock.y})`}>

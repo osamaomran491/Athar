@@ -124,7 +124,7 @@ export default function Robots() {
   const [selectedId, setSelectedId] = useState(ROBOTS[0].id);
   const selected = ROBOTS.find((r) => r.id === selectedId) || ROBOTS[0];
   // live state + controls + map marker of the SELECTED robot only
-  const { status, telemetry, markerRef, headingRef, trailRef, pause, play, charge, drive, connected } = useRobotSim(selected.id);
+  const { status, telemetry, markerRef, headingRef, pause, play, charge, drive, connected } = useRobotSim(selected.id);
   const [driveMsg, setDriveMsg] = useState("");
   const selOffline = !connected;
   const alert = selOffline ? null : telemetry.alert;
@@ -176,7 +176,7 @@ export default function Robots() {
               </p>
             )}
             <div className="rlc-live__map">
-              <RobotMap markerRef={markerRef} headingRef={headingRef} trailRef={trailRef} status={selOffline ? "offline" : status} alert={alert} hideRobot={selOffline} />
+              <RobotMap markerRef={markerRef} headingRef={headingRef} status={selOffline ? "offline" : status} alert={alert} hideRobot={selOffline} />
             </div>
             <p className="rlc-live__note">Estimated position from the robot's motors and line sensors. The beam shows where it is facing.</p>
           </section>
