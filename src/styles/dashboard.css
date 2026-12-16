@@ -955,3 +955,14 @@
   font-weight: 600;
   color: var(--d-ink);
 }
+/* Revenue with several currencies: one block per currency, joined by a gold "&" */
+.stat-card__multi { display: flex; align-items: center; gap: 14px; margin-top: 16px; flex-wrap: wrap; }
+.stat-card__part { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.stat-card__amount { font-size: 32px; font-weight: 500; line-height: 1.05; color: var(--d-ink); }
+.stat-card__cur { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: #8a5f1d; }
+.stat-card__amp {
+  flex-shrink: 0; display: grid; place-items: center; width: 30px; height: 30px;
+  border-radius: 50%; border: 1px solid #e0c79a; background: rgba(233, 184, 114, .18);
+  font-family: Georgia, "Times New Roman", serif; font-style: italic; font-size: 16px; color: #b98a3e;
+}
+@media (max-width: 900px) { .stat-card__amount { font-size: 24px; } }

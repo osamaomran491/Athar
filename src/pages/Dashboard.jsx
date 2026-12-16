@@ -11,8 +11,7 @@ import { fetchAdminStats, mergeStats } from "../services/adminService";
 
 // true  = cards use GET /api/admin/stats (anything the API does not send falls back to the local calculation)
 // false = cards are calculated from the bookings list only
-const USE_API_STATS = true;
-
+const USE_API_STATS = false;
 // "Good Morning" / "Good Afternoon" / "Good Evening" depending on the hour
 function getGreeting() {
   const hour = new Date().getHours();

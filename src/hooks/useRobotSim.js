@@ -25,5 +25,6 @@ export default function useRobotSim(id = 1) {
     pause: store.pause,
     play: store.play,
     charge: store.charge,
+    drive: store.drive,
   };
 }

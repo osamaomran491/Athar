@@ -63,22 +63,35 @@ export async function fetchAdminStats({ museumId } = {}) {
       value: num(["totalBookings", "bookings", "total_bookings", "bookingsCount"]),
       change: fmtChange(pick(s, ["bookingsChange", "bookings_change", "changes.bookings", "change.bookings", "bookingsGrowth"])),
     },
-    revenue: {
+        revenue: {
       value: num(["revenue", "totalRevenue", "total_revenue"]),
       change: fmtChange(pick(s, ["revenueChange", "revenue_change", "changes.revenue", "change.revenue", "revenueGrowth"])),
+      currency: pick(s, ["currency", "revenueCurrency", "revenue_currency"]),
+      byCurrency: pick(s, ["revenueByCurrency", "revenue_by_currency"]),
     },
   };
-  return out.visitors.value === null && out.bookings.value === null && out.revenue.value === null ? null : out;
+    return out.visitors.value === null && out.bookings.value === null && out.revenue.value === null && !out.revenue.byCurrency
+    ? null
+    : out;
 }
 
 /** Merge API numbers into the locally calculated cards (API wins; anything it did not send stays local). */
 export function mergeStats(localCards, api) {
   if (!api) return localCards;
   return localCards.map((card) => {
+    // الإيراد بيتحسب عندنا لكل عملة (السيرفر بيجمع الجنيه بس)، إلا لو السيرفر بعته مقسّم
+    if (card.id === "revenue") {
+      const by = api.revenue && api.revenue.byCurrency;
+      if (by && typeof by === "object") {
+        const text = Object.entries(by).map(([c, v]) => `${Number(v).toLocaleString()} ${c}`).join(" + ");
+        return { ...card, value: text || card.value };
+      }
+      return card;
+    }
+
     const a = api[card.id];
     if (!a || a.value === null) return card;
-    const value = card.id === "revenue" ? `${a.value.toLocaleString()} EGP` : a.value.toLocaleString();
-    return { ...card, value, change: a.change || card.change };
+    return { ...card, value: a.value.toLocaleString(), change: a.change || card.change };
   });
 }
 

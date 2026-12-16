@@ -3,7 +3,7 @@
 // Supports localStorage persistence so user actions (Accept, Reject, Edit, Cancel & Refund)
 // survive page refresh and dynamically sync with the Dashboard!
 import { getToken } from "./authService";
-import { combineDateAndTime, isDateOnly, parseBookingDate } from "../utils/bookingFormat";
+import { combineDateAndTime, parseBookingDate } from "../utils/bookingFormat";
 
 const API_URL = import.meta.env.VITE_API_URL;
 // Admin endpoint: returns ALL bookings (the old /api/bookings only returns the logged-in admin's own bookings).
@@ -103,20 +103,24 @@ function normalizePaymentMethod(raw) {
   if (m.includes("visa") || m.includes("card")) return "visa";
   if (m.includes("wallet")) return "wallet";
   if (m.includes("cash")) return "cash";
+  if (m.includes("insta")) return "instapay"; 
   return null;
 }
 
 export function normalizeBooking(raw = {}, index = 0) {
   // Use the real database id coming from the API; fall back to position only if the API sent none.
   const rawId = pick(raw, ["id", "_id", "bookingId", "booking_id"]);
+  
   const id = rawId ?? index + 1;
 
   const tickets = Number(pick(raw, ["numPeople", "num_people", "tickets", "ticketCount", "ticket_count"])) || 1;
   const totalPrice = Number(pick(raw, ["totalPrice", "total_price", "price", "amount"])) || 0;
+  const currency = String(pick(raw, ["currency", "priceCurrency", "price_currency", "currencyCode", "currency_code"]) || "EGP").toUpperCase();
   const status = normalizeStatus(pick(raw, ["bookingStatus", "booking_status", "status"]));
 
   return {
     id,
+    number: pick(raw, ["number", "bookingNumber", "booking_number"]) ?? id,
     // Ticket holder name first (booking.contact.name), then the account name (booking.user.name)
     visitor: pick(raw, ["contact.name", "user.name", "visitor", "visitorName", "visitor_name", "userName", "name", "customerName"]) || "—",
     email: pick(raw, ["contact.email", "email", "visitorEmail", "visitor_email", "user.email"]) || "",
@@ -136,6 +140,7 @@ export function normalizeBooking(raw = {}, index = 0) {
     status,
     tickets,
     totalPrice,
+    currency,
     // a cancelled booking is always shown as refunded, even if the API sends no paymentStatus
     paymentStatus: status === "cancelled" ? "refunded" : pick(raw, ["paymentStatus", "payment_status"]) || "paid",
     paymentMethod: normalizePaymentMethod(pick(raw, ["paymentMethod", "payment_method", "payment.method", "paymentType", "payment_type"])),
@@ -192,7 +197,7 @@ export async function fetchBookings() {
   unique.sort(compareIdDesc);
   // bookings whose time already passed get cancelled automatically (server + list)
   const list = await autoCancelExpired(unique).catch(() => unique);
-  return { list, demo: false };
+  return {list: unique, demo: false };
 }
 
 export async function fetchBookingById(id, { demo = false, fallback } = {}) {
@@ -206,6 +211,7 @@ export async function fetchBookingById(id, { demo = false, fallback } = {}) {
   try {
     const data = await requestWithSlashFallback(`/api/admin/bookings/${encodeURIComponent(id)}`);
     const booking = normalizeBooking(data.booking || data.data || data);
+    
     return ov ? { ...booking, ...ov, id } : { ...booking, id };
   } catch {
     return ov ? { ...fallback, ...ov, id } : { ...fallback, id };
@@ -221,6 +227,11 @@ function toApiPayload(fields = {}) {
   if (fields.status) out.status = fields.status;
   if (fields.paymentStatus) out.paymentStatus = fields.paymentStatus;
   if (fields.paymentMethod) out.paymentMethod = fields.paymentMethod;
+  if (fields.contact) out.contact = fields.contact;
+  if (fields.visitDate) out.visitDate = fields.visitDate;
+  if (fields.startTime) out.startTime = fields.startTime;
+  if (fields.numPeople) out.numPeople = fields.numPeople;
+  if (fields.tourLanguage) out.tourLanguage = fields.tourLanguage;
   return out;
 }
 
@@ -238,18 +249,22 @@ async function patchBooking(id, changes, demo) {
  * Throws if the server refuses (e.g. already cancelled / used) so the UI never shows a fake success.
  */
 async function cancelBooking(id, reason, demo, { silent = false } = {}) {
+  let result = { deleted: true, refundedAmount: 0 };
   if (!demo) {
-    await requestWithSlashFallback(CANCEL_PATH(id), {
-      method: "PATCH",
-      body: JSON.stringify({ reason: reason || "Cancelled by admin" }),
-    });
+    try {
+      const data = await request(CANCEL_PATH(id), {
+        method: "PATCH",
+        body: JSON.stringify({ reason: reason || "Cancelled by admin" }),
+      });
+      result = { deleted: true, refundedAmount: Number(data.refundedAmount) || 0 };
+    } catch (err) {
+      if (err.status !== 404) throw err; // 404 = اتلغى قبل كده → هو أصلاً مش موجود
+    }
   }
   if (!silent && typeof window !== "undefined") window.dispatchEvent(new Event("athar_bookings_updated"));
+  return result;
 }
 
-/* ---------- Auto-cancel when the booking time has passed ---------- */
-// Only bookings nobody accepted (pending) are auto-cancelled: a confirmed booking whose time passed is a
-// finished visit, not a missed one. Add "confirmed" here if you want those cancelled too.
 const AUTO_CANCEL_STATUSES = ["pending"];
 const attemptedAutoCancel = new Set(); // one try per booking per page load (no request loops)
 
@@ -284,7 +299,7 @@ async function autoCancelExpired(list) {
 
 export async function updateBookingStatus(id, newStatus, { demo = false, reason } = {}) {
   if (newStatus === "cancelled") {
-    await cancelBooking(id, reason, demo);
+    const r = await cancelBooking(id, reason, demo);
     return { success: true, status: "cancelled", paymentStatus: "refunded" };
   }
   const changes = { status: newStatus };
@@ -295,8 +310,8 @@ export async function updateBookingStatus(id, newStatus, { demo = false, reason 
 
 /** Cancel a booking and mark as refunded (real /cancel endpoint). */
 export async function cancelAndRefundBooking(id, { demo = false, reason } = {}) {
-  await cancelBooking(id, reason, demo);
-  return { success: true, status: "cancelled", paymentStatus: "refunded" };
+  const r = await cancelBooking(id, reason, demo);
+  return { success: true, status: "cancelled", paymentStatus: "refunded", refundedAmount: r.refundedAmount };
 }
 
 /** Edit any details of a booking. */
@@ -329,11 +344,16 @@ export function calculateDashboardStats(bookings = []) {
   const totalConfirmed = confirmedBookings.length;
 
   // Revenue: مجموع مبالغ الرحلات المؤكدة فقط
-  const revenue = confirmedBookings.reduce(
-    (sum, b) => sum + (Number(b.totalPrice) || 0),
-    0
-  );
-
+      // Revenue per currency (dollars are never added to pounds)
+  const byCurrency = {};
+  confirmedBookings.forEach((b) => {
+    const c = b.currency || "EGP";
+    byCurrency[c] = (byCurrency[c] || 0) + (Number(b.totalPrice) || 0);
+  });
+  const revenueText =
+    Object.entries(byCurrency)
+      .map(([c, v]) => `${v.toLocaleString()} ${c}`)
+      .join(" + ") || "0 EGP";
   // مقارنة النصف الأول بالنصف الثاني لحساب نسبة التغيير
   const half = Math.floor(confirmedBookings.length / 2);
   const recent = confirmedBookings.slice(0, half);
@@ -364,8 +384,9 @@ export function calculateDashboardStats(bookings = []) {
     {
       id: "revenue",
       label: "Revenue",
-      value: `${revenue.toLocaleString()} EGP`,
+      value: revenueText,
       change: pct(recentRev, olderRev),
+      byCurrency: byCurrency,
     },
   ];
 }

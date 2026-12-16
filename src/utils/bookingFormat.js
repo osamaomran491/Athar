@@ -83,6 +83,7 @@ export const PAYMENT_METHODS = [
   { value: "visa", label: "Visa" },
   { value: "wallet", label: "Wallet" },
   { value: "apple_pay", label: "Apple Pay" },
+  { value: "instapay", label: "InstaPay" },  
 ];
 export const PAYMENT_LABELS = Object.fromEntries(PAYMENT_METHODS.map((m) => [m.value, m.label]));
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { LuMapPin } from "react-icons/lu";
 import DashboardLayout from "../components/layout/DashboardLayout";
@@ -64,6 +64,52 @@ function RobotCard({ robot: r, apiRobot, selected, onSelect, onOpen, index }) {
   );
 }
 
+// One D-pad button: HOLD it to drive. The robot stops by itself 600 ms after the last command,
+// so while the button is held we re-send every 250 ms, and we send a stop (0, 0) on release.
+function DriveButton({ label, icon, left, right, disabled, drive, onResult }) {
+  const timer = useRef(null);
+
+  const send = async (l, r) => {
+    const res = await drive(l, r);
+    onResult(res.ok ? "" : res.error || "Command failed");
+  };
+  const release = () => {
+    if (!timer.current) return;
+    clearInterval(timer.current);
+    timer.current = null;
+    send(0, 0);
+  };
+  const press = (e) => {
+    e.preventDefault();
+    if (disabled || timer.current) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    send(left, right);
+    timer.current = setInterval(() => send(left, right), 250);
+  };
+
+  // stop driving if the button gets disabled (robot went offline) or the page closes
+  useEffect(() => { if (disabled) release(); }, [disabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => release(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <button
+      type="button"
+      className="rlc-btn"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onPointerDown={press}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onPointerLeave={release}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{ justifyContent: "center", padding: 0, height: 56, fontSize: 22, touchAction: "none", userSelect: "none" }}
+    >
+      {icon}
+    </button>
+  );
+}
+
 export default function Robots() {
   const navigate = useNavigate();
   const session = getSession();
@@ -72,7 +118,8 @@ export default function Robots() {
   const [selectedId, setSelectedId] = useState(ROBOTS[0].id);
   const selected = ROBOTS.find((r) => r.id === selectedId) || ROBOTS[0];
   // live state + controls + map marker of the SELECTED robot only
-  const { status, markerRef, pause, play, charge, connected } = useRobotSim(selected.id);
+  const { status, markerRef, pause, play, charge, drive, connected } = useRobotSim(selected.id);
+  const [driveMsg, setDriveMsg] = useState("");
   const selOffline = !connected;
 
   if (!session) return <Navigate to="/login" replace />;
@@ -131,6 +178,37 @@ export default function Robots() {
                 </button>
               ))}
             </div>
+
+            <h3 className="rlc-controls__who" style={{ marginTop: 22 }}>Manual Drive</h3>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(3, 64px)",
+                gridTemplateRows: "repeat(3, 56px)",
+                gap: 8,
+                justifyContent: "center",
+                marginTop: 10,
+              }}
+            >
+              <div style={{ gridArea: "1 / 2" }}>
+                <DriveButton label="Forward" icon="▲" left={90} right={90} disabled={selOffline} drive={drive} onResult={setDriveMsg} />
+              </div>
+              <div style={{ gridArea: "2 / 1" }}>
+                <DriveButton label="Turn left" icon="◀" left={-100} right={100} disabled={selOffline} drive={drive} onResult={setDriveMsg} />
+              </div>
+              <div style={{ gridArea: "2 / 2" }}>
+                <DriveButton label="Stop" icon="■" left={0} right={0} disabled={selOffline} drive={drive} onResult={setDriveMsg} />
+              </div>
+              <div style={{ gridArea: "2 / 3" }}>
+                <DriveButton label="Turn right" icon="▶" left={100} right={-100} disabled={selOffline} drive={drive} onResult={setDriveMsg} />
+              </div>
+              <div style={{ gridArea: "3 / 2" }}>
+                <DriveButton label="Backward" icon="▼" left={-90} right={-90} disabled={selOffline} drive={drive} onResult={setDriveMsg} />
+              </div>
+            </div>
+            <p className="rlc-controls__who" style={{ marginTop: 10, fontSize: 12, textAlign: "center" }}>
+              {driveMsg || (selOffline ? "Robot is offline" : "Hold a button to move · press Play to go back to auto")}
+            </p>
           </section>
         </div>
       </div>

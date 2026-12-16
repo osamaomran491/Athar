@@ -1,14 +1,14 @@
 // robotsData.js — single robot + museum floor plan (taken from the_Ground.pdf, viewBox 1345×896)
 export const ROBOT = { id: 1, name: "RoboGuide 01" };
 
-// Robots shown on Robot Live Control + Dashboard. Each robot has its OWN ESP32 / WebSocket.
-// A robot is Offline (no battery %) until its ESP32 connects. `wsUrl: null` = no ESP32 assigned yet,
-// so it stays Offline and no connection is attempted.
-//   RoboGuide 01 → VITE_ESP32_WS_URL    (default ws://192.168.4.1/ws)
-//   RoboGuide 02 → VITE_ESP32_2_WS_URL  (put its address in .env when it is built)
+// Robots shown on Robot Live Control + Dashboard. Each robot has its OWN controller (ESP32-S3) with its own HTTP API.
+// A robot is Offline (no battery %) until its API answers. `apiUrl: null` = no robot assigned yet,
+// so it stays Offline and no request is ever sent.
+//   RoboGuide 01 → VITE_ROBOT_API_URL    (default http://192.168.4.1 — the robot's own Wi-Fi: ATHAR-ROBOT / 12345678)
+//   RoboGuide 02 → VITE_ROBOT_2_API_URL  (put its address in .env when it is built)
 export const ROBOTS = [
-  { id: 1, name: "RoboGuide 01", wsUrl: import.meta.env.VITE_ESP32_WS_URL || "ws://192.168.4.1/ws" },
-  { id: 2, name: "RoboGuide 02", wsUrl: import.meta.env.VITE_ESP32_2_WS_URL || null },
+  { id: 1, name: "RoboGuide 01", apiUrl: import.meta.env.VITE_ROBOT_API_URL || "http://192.168.4.1" },
+  { id: 2, name: "RoboGuide 02", apiUrl: import.meta.env.VITE_ROBOT_2_API_URL || null },
 ];
 
 export const liveStatusLabels = {

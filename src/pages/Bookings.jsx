@@ -75,7 +75,7 @@ const countActiveFilters = (f) =>
 function matchesFilters(b, f) {
   // search by booking ID (exact match; a leading "#" is ignored)
   const wanted = f.id.trim().replace(/^#/, "");
-  if (wanted && String(b.id).trim() !== wanted) return false;
+  if (wanted && String(b.number).trim() !== wanted) return false;
   if (f.type !== "all" && b.type !== f.type) return false;
   if (f.status !== "all" && b.status !== f.status) return false;
   if (f.date || f.timeFrom || f.timeTo) {
@@ -159,21 +159,17 @@ function DetailsModal({
   const handleCancelAndRefund = async () => {
     if (!booking) return;
     const confirmRefund = window.confirm(
-      `Are you sure you want to cancel booking #${booking.id} and refund ${booking.totalPrice} EGP to the customer?`
+      `Are you sure you want to cancel booking #${booking.number} and refund ${booking.totalPrice} {booking.currency} to the customer?`
     );
     if (!confirmRefund) return;
 
     setSaving(true);
     setActionMsg("");
     try {
-      await cancelAndRefundBooking(booking.id, { demo });
-      const updated = {
-        ...booking,
-        status: "cancelled",
-        paymentStatus: "refunded",
-      };
-      onUpdateBooking(updated);
-      setIsEditing(false);
+     const r = await cancelAndRefundBooking(booking.id, { demo });
+    alert(r.refundedAmount ? `Cancelled. ${r.refundedAmount} {booking.currency} will be refunded to the visitor.` : "Booking cancelled.");
+    onClose();
+
       setActionMsg("Booking has been successfully cancelled and marked as refunded.");
     } catch (err) {
       alert("Failed to refund booking: " + err.message);
@@ -191,16 +187,23 @@ function DetailsModal({
     setActionMsg("");
     try {
       // the API saves only these (confirmed = paid)
+            const [visitDate, time] = String(editForm.date || "").split("T");
       const payload = {
         status: editForm.status,
         paymentMethod: editForm.paymentMethod || null,
         ...(editForm.status === "confirmed" ? { paymentStatus: "paid" } : {}),
+        contact: {
+          name: editForm.visitor,
+          phone: editForm.phone,
+          email: editForm.email,
+          country: editForm.nationality,
+        },
+        ...(visitDate ? { visitDate } : {}),
+        ...(time ? { startTime: time.slice(0, 5) } : {}),
+        numPeople: Number(editForm.tickets) || 1,
       };
       await updateBookingFields(booking.id, payload, { demo });
-      const updated = { ...booking, ...payload };
-      onUpdateBooking(updated);
-      setIsEditing(false);
-      setActionMsg("Booking details updated successfully!");
+      onClose(); // الجدول بيتحدّث وفيه السعر الجديد اللي السير حسبه
     } catch (err) {
       alert("Failed to update booking: " + err.message);
     } finally {
@@ -236,7 +239,7 @@ function DetailsModal({
         {booking && (
           <header className="bk-modal__head">
             <div>
-              <h2>Booking {formatId(booking.id)}</h2>
+              <h2>Booking {formatId(booking.number)}</h2>
               <span className="bk-modal__subid">Visitor: {booking.visitor}</span>
             </div>
             <div className="bk-modal__pills">
@@ -275,7 +278,7 @@ function DetailsModal({
                   disabled={saving}
                   onClick={handleCancelAndRefund}
                 >
-                  ✕ Cancel &amp; Refund ({booking.totalPrice} EGP)
+                  ✕ Cancel &amp; Refund ({booking.totalPrice} {booking.currency})
                 </button>
               ) : (
                 <span className="bk-refunded-badge">✓ Cancelled &amp; Refunded</span>
@@ -288,7 +291,7 @@ function DetailsModal({
               <div><span>Date &amp; Time</span><b>{formatFullDate(booking.date)}</b></div>
               <div><span>Type</span><b>{booking.type}</b></div>
               <div><span>Tickets</span><b>{booking.tickets} ticket(s)</b></div>
-              <div><span>Total Amount</span><b>{booking.totalPrice} EGP</b></div>
+              <div><span>Total Amount</span><b>{booking.totalPrice} {booking.currency}</b></div>
               <div><span>Payment Method</span><b>{PAYMENT_LABELS[booking.paymentMethod] || "—"}</b></div>
               <div><span>Payment</span><b style={{ textTransform: "capitalize" }}>{booking.paymentStatus || "Paid"}</b></div>
             </div>
@@ -338,6 +341,12 @@ function DetailsModal({
                   ))}
                 </select>
               </label>
+              <label className="bk-field"><span>Visitor</span><input value={editForm.visitor} onChange={(e) => setEditForm({ ...editForm, visitor: e.target.value })} /></label>
+              <label className="bk-field"><span>Phone</span><input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} /></label>
+              <label className="bk-field"><span>Email</span><input type="email" value={editForm.email} onChange={(e) => setEditForm({ ...editForm, email: e.target.value })} /></label>
+              <label className="bk-field"><span>Nationality</span><input value={editForm.nationality} onChange={(e) => setEditForm({ ...editForm, nationality: e.target.value })} /></label>
+              <label className="bk-field"><span>Date & Time</span><input type="datetime-local" value={editForm.date} onChange={(e) => setEditForm({ ...editForm, date: e.target.value })} /></label>
+              <label className="bk-field"><span>Tickets</span><input type="number" min="1" value={editForm.tickets} onChange={(e) => setEditForm({ ...editForm, tickets: e.target.value })} /></label>
             </div>
 
             <div className="bk-form-buttons">
@@ -567,12 +576,11 @@ export default function Bookings() {
     try {
       await updateBookingStatus(bookingId, newStatus, { demo });
       setBookings((prev) =>
-        prev.map((b) =>
-          b.id === bookingId
-            ? { ...b, status: newStatus, ...(newStatus === "cancelled" ? { paymentStatus: "refunded" } : {}) }
-            : b
-        )
-      );
+  newStatus === "cancelled"
+    ? prev.filter((b) => b.id !== bookingId) // الحجز اتمسح
+    : prev.map((b) => (b.id === bookingId ? { ...b, status: newStatus } : b))
+);
+      
     } catch (err) {
       alert(`Failed to update booking: ${err.message}`);
     } finally {
@@ -665,7 +673,7 @@ export default function Bookings() {
                 {state === "ready" &&
                   visible.map((b) => (
                     <tr key={b.id}>
-                      <td>{formatId(b.id)}</td>
+                      <td>{formatId(b.number)}</td>
                       <td>{b.visitor}</td>
                       <td>{b.nationality || "—"}</td>
                       <td>{formatDateTime(b.date)}</td>
